@@ -1,0 +1,34 @@
+# Example profile (fictional). Copy to data/private/profile.yaml and make it yours.
+name: Sam Rivera
+headline: Senior product manager, 9 years in B2B SaaS, last 2 on LLM features
+
+facts:
+  F01: "9 years in B2B SaaS: 4 as engineer, 5 as product manager."
+  F02: "Led a support-ticket summarisation feature using an LLM; shipped to 1,200 customers."
+  F03: "Built an offline evaluation set of 300 labeled tickets and ran weekly regression checks before prompt changes."
+  F04: "Owned roadmap for a team of 7 engineers and 1 designer; set quarterly OKRs."
+  F05: "Ran 40+ customer discovery interviews per year with IT admins."
+  F06: "Writes SQL for product analytics; no production coding in the last 5 years."
+
+constraints:
+  home_location: "Halifax, Nova Scotia, Canada"
+  eligible_regions: ["Canada", "Nova Scotia"]
+  remote_required: true
+  max_office_days_per_week: 0
+  comp_floor: 170000
+  comp_currency: CAD
+
+direction:
+  targets:
+    - "Senior or Group PM on AI products for business users"
+  avoid_patterns:
+    - "Mainly delivery or backlog administration"
+    - "Consumer growth roles"
+
+avoid_requirements:
+  - "production Python"
+  - "PhD"
+
+do_not_claim:
+  - "people management"
+  - "pricing ownership"

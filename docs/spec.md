@@ -1,0 +1,231 @@
+# JOE: Product Spec (as built, Dec 2026)
+
+> Spec-driven: behaviour changes start here, get a numbered entry in [`decisions.md`](decisions.md) (cited as `[Dxxx]`), then code, then tests. This version describes the product **as built** on 2026-12-02. It replaces the original V1 spec (kept in [`spec-v1.md`](spec-v1.md)), whose design (three model-scored dimensions, the model choosing the outcome) was superseded by D019.
+
+## 1. Problem
+
+A senior candidate looking at dozens of postings a week makes the same judgement over and over: *is this worth a tailored application?* Doing it carefully takes 30–60 minutes per role: read the posting, check hard constraints, map requirements to evidence, judge whether it's a real step forward or a trap. Doing it quickly produces two expensive errors:
+
+- **False Pursue:** hours spent tailoring for a role that breaks a hard constraint or was never attainable.
+- **False Skip:** a strong-fit role dismissed because the posting was vague or used unfamiliar wording.
+
+## 2. Product
+
+A local web app (`joe serve`, http://127.0.0.1:5050) and a command-line tool that:
+
+1. **finds** senior product roles on the public job boards of companies the user follows (§9),
+2. **judges** each one against the user's own rubric and hard constraints, with evidence (§4–§7),
+3. **asks** what it couldn't tell, and remembers the answers (§8),
+4. **tailors** a résumé the user reviews change by change, exports it as Word and PDF (§10),
+5. **hands over** to the company's own site to apply (§11).
+
+It runs on the user's machine `[D007]`: no hosting and no accounts. Jobs, verdicts, decisions, answers and tailoring are kept in local files under `data/private/` (git-ignored). Nothing leaves the machine except calls to the model.
+
+## 3. Outcomes `[D001] [D004] [D010]`
+
+| Outcome (shown as) | Stored as | Meaning | Next step |
+|---|---|---|---|
+| **Pursue** | `APPLY` | Passes every hard check, fits strongly, realistically attainable | Tailor and apply |
+| **Explore** | `EXPLORE` | Promising, but something unknown or open decides it | Answer the questions, re-evaluate |
+| **Skip** | `SKIP` | Breaks a hard check, or the fit is poor on what's known | Move on |
+
+Skip is directional: *I'm passing on this*, not *they'd reject me*. There is no "inconclusive" outcome: thin information produces Explore with questions. The user always sees Pursue / Explore / Skip `[D021]`.
+
+## 4. Inputs
+
+1. **Job posting:** found by the finder, or pasted into **Add a job**. Postings are **untrusted input** `[D018]`: every prompt carries an instruction to ignore text aimed at an AI, and the job page warns when a posting contains such text.
+2. **Profile** (`data/private/profile.yaml`), written by hand:
+   - `facts`: numbered, verifiable statements (`F01`, `F02` …). Claims about the candidate must cite one `[D006]`.
+   - `constraints`: home location, eligible regions, remote required, maximum office days, pay floor and currency `[D009]`.
+   - `direction`: target role types and patterns to avoid.
+   - `avoid_requirements`: kinds of work she won't take on.
+   - `do_not_claim`: things never to say she has.
+3. **Rubric and career archetype** (`data/private/evaluation-rubric.md`, `career-archetype.md`): the user's own way of judging a role `[D019]`.
+4. **Saved answers about the candidate** (`data/private/answers.yaml`, IDs C01, C02 …): confirmed facts from answering JOE's questions, used in every later evaluation and in tailoring `[D023]`.
+5. **Answers about a specific role**, saved with that job: what the user found out from the company `[D025]`.
+
+## 5. Step 1: reading the posting
+
+The model extracts facts from the posting (and from the user's company answers, if any): work arrangement, eligible locations, office days, pay band, and every requirement (must-have or preferred). Every fact carries a **verbatim quote** `[D006]`. If the posting doesn't say something, the value stays empty: location, office days and pay are never inferred.
+
+## 6. Step 2: hard checks (code) `[D005] [D009]`
+
+Code, not the model, runs four checks on the extracted facts. Each returns `pass`, `fail` or `unknown`.
+
+| Check | `pass` | `fail` | `unknown` |
+|---|---|---|---|
+| **Location** | Remote and open to an eligible region; or the location names the candidate's home city or province (e.g. "Based out of Halifax"); or onsite/hybrid near home | Onsite/hybrid elsewhere; remote limited to regions that exclude the candidate; limited to other provinces | No location stated; remote with no regions stated; onsite/hybrid with no office location |
+| **Office days** | Remote; or stated days ≤ the maximum | Stated days (onsite = 5) > the maximum | Arrangement not stated; hybrid with no number |
+| **Pay** | Band maximum ≥ floor (USD converted at 1.35) | Band maximum < floor | No band posted; a currency that can't be compared |
+| **Avoided work** | No must-have matches `avoid_requirements` | A **must-have** matches it | (never) |
+
+**What the checks allow:**
+
+| Result | Allowed outcomes |
+|---|---|
+| Location or office days **fail** | Skip only |
+| Pay or avoided work **fail**, or location or office days **unknown** | Explore or Skip (no Pursue) |
+| Otherwise (pay unknown doesn't limit) | Pursue, Explore or Skip |
+
+If the scoring (§7) implies an outcome the checks don't allow, it steps toward caution (Pursue → Explore → Skip) and the job page says so ("your hard constraints only allow …").
+
+## 7. Step 3: scoring and the verdict `[D019] [D026]`
+
+The model scores the role against the user's rubric; **code** turns the scores into the verdict.
+
+**What the model returns:** a score 1–10 for each of 11 expectations (meaningful mission; building and creating; strategic influence plus hands-on execution; AI and technology innovation; visible customer and business impact; cross-functional collaboration; real ownership and authority; healthy leadership and culture; career growth and positioning; remote flexibility and sustainability; learning velocity), each with evidence. Also: attainability (1–10), feasibility, technical depth and fit, career direction, archetype match, direction alignment, dealbreakers (central or minor), red flags, requirements, questions (§8), one biggest reason and one biggest risk.
+
+**Requirements** `[D003]`: each is **MET** (cite a fact ID), **MISS** (the profile shows she doesn't have it), or **UNKNOWN** (the posting is ambiguous, or the profile is silent on something she could answer). Silence is never a MISS. Coverage = MET / must-haves.
+
+**Unknown expectations:** an expectation the posting gives no evidence on scores **5/10, "Not evidenced"** (the rubric's rule). Missing ones are filled in the same way.
+
+**Code computes:**
+
+1. **Job Match** = average of the 11 scores (Total = their sum, out of 110).
+2. **Tier** from Job Match:
+
+   | Job Match | Tier | Outcome |
+   |---|---|---|
+   | 8.0+ | Top priority | Pursue |
+   | 7.5–7.9 | Apply | Pursue |
+   | 6.5–7.4 | Selective stretch | Explore |
+   | 5.5–6.4 | Low priority | Skip |
+   | below 5.5 | Do not prioritize | Skip |
+
+3. **Caps:** a **central dealbreaker** caps the tier at Low priority (Skip). **Attainability ≤ 4** caps it at Selective stretch (Explore).
+4. **No Skip on unknowns alone** `[D026]`: code also computes a **best case**, with every "Not evidenced" expectation at **8** instead of 5 and the same caps applied. If the evidence says Skip but the best case reaches Selective stretch or better, the outcome becomes **Explore**, and the page explains: "On what's known so far this would be a Skip (Job Match 4.9/10), but N of the 11 things you care about are unknown. If they check out it goes up to X/10…".
+5. **Hard checks** (§6) then limit the outcome.
+
+A job stays Skip when the known facts say so: a failed location or office-days check, a central dealbreaker, or a best case that is still below 6.5.
+
+## 8. Questions and answers `[D008] [D023] [D024] [D025] [D034]`
+
+**Asked once** `[D034]`: on every outcome, JOE lists every question that could change the verdict in one go, most decisive first, **at most 5 per side**:
+
+- **About you** (candidate-side): only facts about her experience or her preferences, answerable in a sentence ("Would you take a hybrid role in Halifax?"). Judgement calls ("can your 2 years count as 4+?") are JOE's to make and explain, never to ask.
+- **About the role** (role-side): what only the employer can answer (location eligibility, pay band, decision rights, team).
+
+**Answering** (on the job page, any outcome):
+
+- Each question has an answer box. One button, **Re-evaluate with my answers**, saves them and re-runs JOE (one paid evaluation, two if company answers are new).
+- **About you** answers are saved to the profile (`answers.yaml`) and count as confirmed facts in every later evaluation and in tailoring. Answering the same question again replaces the old answer.
+- **About the role** answers are saved **with that job** and given to JOE next to the posting as facts the user confirmed with the company; they can settle the location, office-days and pay checks.
+- Blank answers, and "not sure", "don't know", "n/a", "?" and the like, count as blank: the point stays unknown.
+- On re-evaluation JOE may ask something new only if an answer opened it up. In code, a question that rewords one already answered (≥ 60% of its key words) is dropped, and each list is capped at 5.
+
+## 9. Finding jobs `[D011]–[D017] [D020] [D021] [D027] [D033]`
+
+- **Sources:** the public job-board APIs that companies' own careers pages use (Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee, Workable) `[D011]`, and LinkedIn job-alert emails read through Gmail with the read-only scope `[D016] [D017]`. No scraping, no logins, no disguising requests as a browser.
+- **Followed companies:** the ones in `data/private/finder.yaml`, minus any the user stopped following in the app, plus any she followed in the app from a job link `[D027]`.
+- **Filtering:** a cheap title and location prefilter drops clear non-matches before anything else `[D012]`. Location rules `[D036]`: a listing with a Canada-wide or home-province option is kept; Canadian locations limited to other provinces (e.g. "Canada-Ontario", "Toronto, Ontario, Canada") are dropped; a US "City, ST" with no Canadian option is dropped even when remote; blocked regions (US-only, UK, EU…) are dropped; plain "remote" with no blocked region is kept; no location at all is kept for JOE to judge. The filter is re-applied to stored jobs on every finder run, never hiding a job the user has decided on, is tailoring or applied to.
+- **Memory:** every job is remembered by source, company and ID with a content hash `[D013]`. A re-run lists only new or changed roles; a changed posting clears its old verdict; roles taken down are marked closed and leave the inbox. Workday and SmartRecruiters details are not fetched again for a stored job unless its listing changed or the saved copy is over 7 days old `[D021]`.
+- **No evaluation from the web app:** **Run job finder** only lists jobs; each is evaluated one at a time from its page `[D021]`. (The command-line `joe find` can evaluate roles new in that run, up to a cap `[D014] [D020]`.)
+- **Duplicates:** a job matching one already in the inbox (same company and title, and ≥ 85% of the shorter posting's 5-word phrases found in the other) is folded into it, carrying over any work done `[D033]`.
+
+### 9.1 Inbox `[D021] [D022] [D027]`
+
+- **Tabs:** All, New, Pursue, Skip, Explore, Applied. A job's place: **Applied** if marked applied; else **the user's own decision**; else **JOE's verdict** ("JOE's call" shown); else **New**.
+- **Each card:** one label, title, company, location, source, and JOE's **Why** and **Risk** `[D022]`.
+- **Dismiss** hides one job for good (it's remembered, so the finder doesn't bring it back); **Dismissed** lists them with Bring back.
+- **Stop following <company>** (on cards of followed companies) and the **Companies** page (follow switches, inbox counts, follow a new company from a job link). Not following hides that company's jobs, except ones she chose Pursue or Explore on, is tailoring, or applied to. Nothing is deleted; `finder.yaml` is not rewritten.
+
+### 9.2 Add a job `[D021]`
+
+One box for the full job description and one **Evaluate** button. Company and title are read from the text (then corrected from JOE's facts). A posting already in the list opens the existing job instead of adding a copy `[D033]`.
+
+## 10. The job page
+
+1. **Job description:** collapsed; jobs without a description ask for it to be pasted.
+2. **JOE's assessment** `[D022]`: the outcome, **Why** and **Risk** first; then, if it applies, the hard-check override note and the "would be a Skip, but…" note `[D026]`; then the questions with answer boxes (§8). Everything else (tier, Job Match, scores, rubric table, red flags, recruiter questions, hard checks, requirements) is under **Show full assessment**.
+3. **Your decision:** Pursue / Explore / Skip with an optional note. Disagreements with JOE become eval labels.
+4. **Tailor your résumé** (after Pursue or Explore) `[D029] [D030] [D031]`:
+   - **Start from:** the starting résumés in `data/private/resumes/`, ranked for this job by **requirements covered** (must-haves first, then all; a file named for the company wins ties). A requirement counts as covered when at least half of its key words, and at least two, appear in the résumé. The selected résumé's covered and missing requirements are listed. Unevaluated jobs fall back to word overlap.
+   - **+ Add a résumé…** in the dropdown uploads another (.docx, .md or .txt, ≤ 5 MB, checked, never overwriting).
+   - **Draft tailored changes** asks the model for changes (headline, profile, role titles and summaries, bullets, competencies), each tied to the posting line it serves. It may reword and reorder, **never invent**: facts come only from the résumé and confirmed facts (profile facts and saved answers) `[D031]`.
+5. **Review each change** `[D035]`: **Now** and **Proposed** side by side, changed words highlighted; Accept, Edit or Reject each one; the edit box opens on Edit, and typing in it selects Edit. Automatic checks flag a number not found in the résumé or confirmed facts, and anything on the do-not-claim list; flagged changes start as Reject.
+6. **Approved** `[D032]`: approved changes written into a copy of the starting Word résumé, layout kept, then saved as PDF (Word, or LibreOffice). Warnings for a box grown past its space, duplicated text, and changes that couldn't be placed. The original is never modified. Preview PDF, Download PDF and Word, Open folder (which may open behind the browser, so the full path is shown with **Copy path**).
+
+## 11. Applying `[D028]`
+
+**7 · Apply** (after approval): **Apply on <company>'s site ↗** opens the posting in a new tab; the exact file to upload is named, with **Copy path**; on returning to JOE the page asks **Did you submit it?** (Yes marks the job Applied). A job with no link asks for one once. JOE never fills in or submits forms. Only http(s) links are used, because posting links are untrusted.
+
+## 12. Security and privacy `[D018]`
+
+API keys live in the Windows Credential Manager, never in files. The web app binds to 127.0.0.1, checks the Host header and the Origin, and every form carries a per-session token. Postings are untrusted (§4). Private data stays in `data/private/` and never goes into docs, tests or commits. See [`SECURITY.md`](../SECURITY.md).
+
+## 13. Output (stored evaluation)
+
+```json
+{
+  "recommendation": "APPLY | EXPLORE | SKIP",
+  "model_recommendation": "outcome implied by the tier, before the hard checks",
+  "allowed_outcomes": ["EXPLORE", "SKIP"],
+  "overridden": false,
+  "total": 64, "job_match": 5.8, "priority": "Low priority", "priority_reasons": ["…"],
+  "unknown_expectations": 4, "job_match_if_confirmed": 6.9, "lifted_from_skip": true,
+  "gates": {"location": {"status": "pass", "reason": "…", "quote": "…"}, "office_days": {}, "compensation": {}, "avoided_work": {}},
+  "facts": {"work_arrangement": {"value": "remote", "quote": "…"}, "requirements": ["…"]},
+  "assessment": {"expectations": [{"expectation": "…", "score": 7, "evidence": "…"}], "attainability": 4, "dealbreakers": [], "…": "…"},
+  "requirements": [{"text": "…", "must_have": true, "status": "MET", "quote": "…", "fact_ids": ["F03"]}],
+  "coverage": "5/7",
+  "rationale": "…", "biggest_reason": "…", "biggest_risk": "…",
+  "questions": {"candidate_side": ["…"], "role_side": ["…"]}
+}
+```
+
+## 14. Acceptance criteria
+
+- **AC1:** The outcome is always Pursue, Explore or Skip and the stored evaluation validates.
+- **AC2:** The outcome is inside the hard checks' allowed set, or `overridden` is true.
+- **AC3:** Every posting quote appears verbatim in the posting (after whitespace normalisation).
+- **AC4:** Every cited fact ID exists in the profile or the saved answers.
+- **AC5:** No output claims anything on the do-not-claim list.
+- **AC6:** Every Explore has at least one question.
+- **AC7:** A Skip with unknown expectations is lifted to Explore whenever its best case reaches 6.5 and no hard check failed and no central dealbreaker applies `[D026]`.
+- **AC8:** No question about the candidate rewords one she has already answered; at most 5 per side `[D034]`.
+AC1–AC6 are automatic checks on every eval trace (`evals/checks.py`); AC7–AC8 are covered by unit tests.
+
+- **AC9:** On the labelled eval set, agreement with the user's own decisions is reported, with the two costly errors counted separately: Skip on a role she applied to, and Pursue on a role she skipped.
+
+## 15. Worked example (abridged)
+
+*Posting:* "Senior PM, AI Platform. Remote (US or Canada). 6+ years PM. Experience with LLM evaluation. Band CAD 190–240K."
+*Profile:* Halifax; remote only; floor C$200K; F07 "Built an offline test set of 300 labeled support tickets and ran it before every prompt change."
+
+- **Hard checks:** location `pass` ("Remote (US or Canada)"); office days `pass` (remote); pay `pass` (240K ≥ 200K); avoided work `pass`. All outcomes allowed.
+- **Requirements:** LLM evaluation → MET (F07). 6+ years PM → UNKNOWN if her PM years are unclear from the profile; JOE decides how to count them and explains it, rather than asking her to judge `[D034]`.
+- **Scoring:** say Job Match 7.6 (Apply tier), attainability 6, no central dealbreaker → **Pursue**. With attainability 4 it would be capped at **Explore**.
+
+## 16. Non-goals
+
+- Submitting applications or filling in forms for the user `[D028]`.
+- Writing cover letters.
+- Scraping websites or LinkedIn; disguising requests as a browser.
+- Predicting hiring outcomes: JOE reflects the user's own criteria.
+- Hosting, accounts, or sending data anywhere but the model.
+
+## 17. Proposed changes (pending the owner's review, not built)
+
+Moving work from the model to code where code is as good or better: cheaper, more predictable, easier to audit. The model keeps what needs judgement or writing: scoring against the rubric, writing questions, tailoring.
+
+### 17.1 Skip without scoring when a hard check fails `[D037, proposed]`
+If **location or office days fail** (§6), the outcome is Skip whatever the scores would say, so the scoring call (§7) is not made. The job page shows Skip with the check's reason as **Why** ("Canada, but only ON; you're in NS") and offers **Score anyway** (one paid call) for the curious. Pay or avoided-work failures still get scored, because they allow Explore. Effect: no scoring cost for any job that fails these checks. The finder's filter (D036) already keeps most such jobs out of the inbox, so the saving is mainly on pasted jobs and on postings whose details only show up on reading. The eval set reports these as rule decisions.
+
+### 17.2 Take location, remote and pay from the job board first `[D038, proposed]`
+For jobs the finder found, code fills the hard-check facts from the board's own fields before the model reads the posting:
+
+| Fact | Lever | Ashby | Workday | SmartRecruiters | Greenhouse |
+|---|---|---|---|---|---|
+| Location | ✓ | ✓ | ✓ (+ extra locations) | ✓ | ✓ |
+| Remote / hybrid / onsite | field | field | remote type | flags | from location text only |
+| Pay band | salary range | compensation | – | – | – |
+
+The model still extracts the **requirements** and fills any fact the board leaves empty (e.g. pay written in a Greenhouse description). Board-sourced facts are quoted as "job board: <field>" instead of a posting quote. Pasted jobs work as now. Effect: the hard checks no longer depend on the posting text including its header (the gap the eval set exposed), and the model has less to extract.
+
+### 17.3 Reuse the fixed part of the scoring prompt `[D039, proposed]`
+The rubric, career archetype and instructions (~5,000 words) are identical in every scoring call. Mark them for the API's prompt caching so repeat sends within the cache window cost about a tenth. No change in behaviour or results; checked by the cache counters the API returns.
+
+## 18. Open questions
+
+- Should attainability use the user's own history (screens vs. rejections) once there is enough data?
+- Should "patterns to avoid" become a hard check once the evals show the model applies them reliably?

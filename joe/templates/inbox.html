@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Inbox</h1>
+<div class="muted">Roles from the job finder and ones you added. Newest first, Pursue before Explore.</div>
+{% if notice %}<div class="flag row" style="margin:10px 0;font-size:14px"><span class="grow">{{ notice }}</span>
+  {% if undo %}<form method="post" action="{{ url_for('dismiss', key=undo) }}" class="inline">{{ csrf_field }}<input type="hidden" name="undo" value="1"><input type="hidden" name="tab" value="{{ tab or '' }}"><button class="linkbtn">Undo</button></form>{% endif %}
+  {% if undo_company %}<form method="post" action="{{ url_for('follow_company') }}" class="inline">{{ csrf_field }}<input type="hidden" name="name" value="{{ undo_company }}"><input type="hidden" name="on" value="1"><input type="hidden" name="tab" value="{{ tab or '' }}"><button class="linkbtn">Undo</button></form>{% endif %}
+</div>{% endif %}
+
+<div class="card">
+  <div class="row">
+    <div class="grow"><h2 style="margin:0">Find new roles</h2>
+      <div class="muted" id="fstatus">
+        {% if finder.running %}Running since {{ finder.started }}…{% elif finder.finished %}Last run finished {{ finder.finished }}.{% else %}Checks your target companies' job boards and job-alert emails, and lists what it finds. Open a role to evaluate it.{% endif %}
+      </div></div>
+    {% if has_finder_config %}
+    <form method="post" action="{{ url_for('finder_run') }}" class="row">{{ csrf_field }}
+      <button {% if finder.running %}disabled{% endif %}>{% if finder.running %}Running…{% else %}Run job finder{% endif %}</button>
+    </form>
+    {% else %}<span class="muted">Add data/private/finder.yaml to enable.</span>{% endif %}
+  </div>
+  <pre id="flog" class="muted" style="white-space:pre-wrap;margin:8px 0 0;{% if not finder.log %}display:none{% endif %}">{{ finder.log|join('\n') }}</pre>
+  {% if finder.error %}<div class="err">{{ finder.error }}</div>{% endif %}
+</div>
+
+<div class="tabs" style="display:flex;flex-wrap:wrap;align-items:baseline">
+  <a href="{{ url_for('inbox') }}" class="{% if not tab %}on{% endif %}">All ({{ counts.values()|sum }})</a>
+  {% for p in places %}<a href="{{ url_for('inbox', tab=p) }}" class="{% if tab == p %}on{% endif %}">{{ place_labels[p] }} ({{ counts.get(p, 0) }})</a>{% endfor %}
+  {% if n_dismissed %}<a href="{{ url_for('inbox', tab='dismissed') }}" class="{% if tab == 'dismissed' %}on{% endif %}" style="margin-left:auto;font-size:13px">Dismissed ({{ n_dismissed }})</a>{% endif %}
+</div>
+{% if tab == 'dismissed' %}<div class="muted" style="margin-bottom:8px">Jobs you dismissed. They stay hidden and the finder won't bring them back. Use "Bring back" to return one to your inbox.</div>{% endif %}
+
+{% for r in rows %}
+<div class="card">
+  <div class="row">
+    <span class="badge {{ place_badge[r['place']] }}">{{ place_labels[r['place']] }}</span>
+    <a href="{{ url_for('job', key=r['key']) }}" style="font-weight:600;color:inherit">{{ r['title'] }}</a>
+    {% if r['place'] in ('pursue', 'explore', 'skip') and not r['my_decision'] %}<span class="muted" style="font-size:13px">JOE's call</span>{% endif %}
+    {% if not r['posting'] %}<span class="muted" style="font-size:13px">needs job description</span>{% endif %}
+    <form method="post" action="{{ url_for('dismiss', key=r['key']) }}" class="inline" style="margin-left:auto">{{ csrf_field }}
+      <input type="hidden" name="tab" value="{{ tab or '' }}">
+      {% if tab == 'dismissed' %}<input type="hidden" name="undo" value="1"><button class="secondary" style="padding:4px 10px;font-size:13px">Bring back</button>
+      {% else %}<button class="secondary" style="padding:4px 10px;font-size:13px" title="Hide this job for good">Dismiss</button>{% endif %}
+    </form>
+  </div>
+  <div class="muted">{{ r['company'] }} · {{ r['location'] or 'location not stated' }} · {{ r['source'] }} · first seen {{ r['first_seen'] }}
+    {% if tab != 'dismissed' and (r['company'] or '')|lower in followed %} · <form method="post" action="{{ url_for('follow_company') }}" class="inline">{{ csrf_field }}<input type="hidden" name="name" value="{{ r['company'] }}"><input type="hidden" name="on" value="0"><input type="hidden" name="tab" value="{{ tab or '' }}"><button class="linkbtn muted" title="The finder stops checking this company and its jobs leave your inbox">Stop following {{ r['company'] }}</button></form>{% endif %}
+  </div>
+  {% set ev = r['evaluation']|fromjson %}
+  {% if ev %}<div style="margin-top:6px;font-size:14px"><b>Why:</b> {{ ev.biggest_reason }} <br><b>Risk:</b> {{ ev.biggest_risk }}</div>{% endif %}
+</div>
+{% else %}
+<div class="card muted">{% if tab == 'dismissed' %}No dismissed jobs.{% else %}Nothing here yet. Run the job finder, or use Add a job in the top menu.{% endif %}</div>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+{% if finder.running %}
+<script>
+  const t = setInterval(async () => {
+    const s = await (await fetch("{{ url_for('finder_status') }}")).json();
+    const log = document.getElementById("flog"); log.style.display = "block"; log.textContent = s.log.join("\n");
+    if (!s.running) { clearInterval(t); location.reload(); }
+  }, 3000);
+</script>
+{% endif %}
+{% endblock %}

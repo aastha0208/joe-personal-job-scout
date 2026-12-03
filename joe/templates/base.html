@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Job Opportunity Evaluator{% endblock %}</title>
+<style>
+  :root{--ink:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bg:#fafaf9;--card:#fff;--apply:#1f7a4d;--explore:#a16207;--skip:#9f1239;--accent:#1d4ed8}
+  *{box-sizing:border-box} body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:#fff;border-bottom:1px solid var(--line)} header .in{max-width:1040px;margin:0 auto;padding:12px 20px;display:flex;gap:20px;align-items:center}
+  header b{font-size:16px} header a{color:var(--muted);text-decoration:none} header a:hover{color:var(--ink)}
+  main{max-width:1040px;margin:0 auto;padding:24px 20px 64px}
+  h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:0 0 10px} .muted{color:var(--muted);font-size:13px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:14px 0}
+  .badge{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-size:12px;font-weight:600;letter-spacing:.03em;background:#6b6b70}
+  .APPLY{background:var(--apply)} .EXPLORE{background:var(--explore)} .SKIP{background:var(--skip)}
+  .pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
+  button,.btn{display:inline-block;padding:8px 14px;border:0;border-radius:8px;background:var(--ink);color:#fff;font:inherit;cursor:pointer;text-decoration:none}
+  button.secondary,.btn.secondary{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  button:disabled{opacity:.5;cursor:wait}
+  input[type=text],input[type=url],textarea,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+  textarea{min-height:90px;resize:vertical;max-height:75vh;line-height:1.5} label{font-size:13px;color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:7px 8px;border-top:1px solid var(--line);vertical-align:top} th{color:var(--muted);font-weight:500}
+  .pass{color:var(--apply)} .fail{color:var(--skip)} .unknown{color:var(--explore)}
+  .MET,.mirrored{color:var(--apply);font-weight:600} .MISS,.gap{color:var(--skip);font-weight:600} .UNKNOWN,.bridged,.partial{color:var(--explore);font-weight:600}
+  .linkbtn{background:none;border:none;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+  .inline{display:inline;margin:0}
+  .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;margin:12px 0}
+  .flag{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:4px 10px;border-radius:6px;font-size:13px;margin-top:6px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center} .grow{flex:1}
+  .tabs a{margin-right:14px;color:var(--muted);text-decoration:none;font-size:14px} .tabs a.on{color:var(--ink);font-weight:600}
+  pre.posting{white-space:pre-wrap;font:14px/1.5 inherit;max-height:420px;overflow:auto;background:#fafafa;border:1px solid var(--line);border-radius:8px;padding:12px}
+  .before{color:var(--muted);text-decoration:line-through;white-space:pre-wrap} .after{white-space:pre-wrap}
+  .sbs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
+  .sbs > div{white-space:pre-wrap;line-height:1.55;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
+  .sbs .now{background:#fafafa} .sbs .prop{background:#fff}
+  .sbs .lbl{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;white-space:normal}
+  del.rm{background:#fde2e2;color:#8a1c1c;text-decoration:line-through} ins.add{background:#dcf5e3;color:#14532d;text-decoration:none}
+  @media (max-width:720px){.sbs{grid-template-columns:minmax(0,1fr)}}
+  .busy { margin-top:10px; padding:12px 14px; border-radius:8px; background:#fff7d6; border:1px solid #e8cf6a; }
+  .busy .t { font-variant-numeric: tabular-nums; color:#555; }
+  .busy .spin { display:inline-block; width:12px; height:12px; margin-right:8px; border:2px solid #b8962e; border-top-color:transparent; border-radius:50%; animation: spin 1s linear infinite; vertical-align:-1px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header><div class="in"><b>Job Opportunity Evaluator</b><a href="{{ url_for('inbox') }}">Inbox</a><a href="{{ url_for('add') }}">Add a job</a><a href="{{ url_for('companies') }}">Companies</a></div></header>
+<main>{% block body %}{% endblock %}</main>
+<script>
+  // Text boxes grow to show all their text (no scrolling inside a tiny box); drag the corner for more room.
+  function fitBox(t) { t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; }
+  document.querySelectorAll("textarea").forEach(t => { fitBox(t); t.addEventListener("input", () => fitBox(t)); });
+  // Typing your own version of a résumé change selects Edit for it, so the edit isn't silently ignored.
+  document.querySelectorAll("textarea[name^='text_']").forEach(t => t.addEventListener("input", () => {
+    const edit = document.querySelector(`input[name='action_${t.name.slice(5)}'][value='edit']`);
+    if (edit) edit.checked = true;
+  }));
+  // Model calls take a while: disable the button and show a clear "still working" notice with a timer.
+  document.querySelectorAll("form[data-busy]").forEach(f => f.addEventListener("submit", () => {
+    f.querySelectorAll("button").forEach(b => b.disabled = true);
+    const n = document.createElement("div");
+    n.className = "busy";
+    n.innerHTML = '<span class="spin"></span><b></b> <span class="t">0:00</span><br><small>Still working. Keep this tab open; the page will refresh by itself when it finishes.</small>';
+    n.querySelector("b").textContent = f.dataset.busy;
+    f.after(n);
+    const start = Date.now(), t = n.querySelector(".t");
+    setInterval(() => { const s = Math.floor((Date.now() - start) / 1000); t.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }, 1000);
+  }));
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

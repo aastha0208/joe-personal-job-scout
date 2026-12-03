@@ -1,0 +1,37 @@
+# Copy to data/private/finder.yaml and edit. Find a company's board with:  joe detect <slug> ...
+# ats: greenhouse | lever | lever-eu | ashby | workday | smartrecruiters | recruitee | workable
+# Workday slug format: <tenant>.<wdN>/<site>  (from https://<tenant>.<wdN>.myworkdayjobs.com/<site>)
+
+companies:
+  - {name: ExampleCo, ats: greenhouse, slug: exampleco}
+  - {name: SampleLabs, ats: ashby, slug: samplelabs}
+
+# LinkedIn job-alert emails as an extra source (covers custom career portals).
+#   source: gmail -> read-only Gmail access (one-time: joe gmail-login; see docs/gmail-setup.md)
+#   source: file  -> a folder of saved alert emails (.txt/.eml); try it with data/examples/alerts
+alerts:
+  enabled: true
+  source: file
+  path: data/examples/alerts
+  days: 14
+
+max_evals_per_run: 25          # cost guard: model calls per run
+workday_search: "product manager"
+
+filters:
+  title_include:
+    - 'product (manager|owner|lead)'
+    - 'head of product'
+    - 'director.*product'
+  title_exclude:
+    - '\bintern(s|ship|ships)?\b'
+    - 'associate product'
+    - 'product (marketing|designer|design|security|communications)'
+  location_allow: ['canada', 'anywhere', ',\s*(ON|BC|QC|AB|NS|NB|MB|SK|NL|PE)\b']   # always keep
+  allow_remote: true                                # plain "Remote" passes unless a blocked region is named
+  location_block: ['\b(us|usa|united states)\b', '\b(uk|emea|apac)\b',
+                   '\b(DC|NYC|SF|Bay Area|Seattle|New York|San Francisco|Chicago|Austin|Boston|Denver|Bellevue|Washington)\b']
+  keep_blank_location: true
+  # D036: Canadian locations limited to other provinces are dropped; your city always counts as home
+  home_province: NS
+  home_city: Halifax

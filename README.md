@@ -1,0 +1,113 @@
+# Meet JOE, your personal job scout
+
+> **Status: work in progress.** JOE is a working tool I use in my own job search and still build on. The eval results and the case study are being finished: see [`docs/case-study.md`](docs/case-study.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for every decision so far.
+
+*Worth applying? JOE checks, so you don't have to. It judges every role against what you care about, not a generic match score.*
+
+**JOE (Job Opportunity Evaluator) is a spec-driven, eval-backed AI tool for one decision I make every week: is this job worth a tailored application?**
+
+A **job finder** checks my target companies' job boards, and my LinkedIn job-alert emails, for new roles. The **evaluator (JOE)** decides which ones deserve my time. My own decisions on what it surfaces become new eval cases. For each posting, JOE returns **Pursue / Explore / Skip**, with evidence for every claim, the hard constraints it checked, and the questions that would change the answer.
+
+I built it as the PM, writing the spec before any code. Then I measured it against my own decisions from a real job search, looked at where it breaks, and wrote the evals that catch those failures.
+
+```
+target companies + job-alert emails ──► job finder (Greenhouse / Lever / Ashby / Workday / SmartRecruiters / …) ──► new, relevant postings ──► digest
+                                                                                     │
+                                                                                     ▼
+posting ──► extract facts (LLM, verbatim quotes) ──► hard-constraint rules ──► allowed outcomes
+                                                                                    │
+profile ──────────────────────────────────────────► assess fit (LLM, inside allowed set)
+                                                                                    │
+                                     enforce + evidence ◄────────────────────────────┘
+                                             │
+                                             ▼
+                        APPLY / EXPLORE / SKIP + gates + requirements + questions
+```
+
+## The end-to-end flow
+
+Everything runs in one local web app (`joe serve`):
+
+| Step | What happens | Who decides |
+|------|--------------|-------------|
+| **Find** | The job finder checks target companies' boards and job-alert emails for new, relevant roles. Or paste a posting by hand. | Filters |
+| **Evaluate** | JOE scores the role on the candidate's own rubric (11 expectations, technical depth, career direction, archetype match, dealbreakers), runs hard-constraint checks, and **code** turns the scores into a priority tier and APPLY / EXPLORE / SKIP. | JOE + rules |
+| **Decide** | You confirm or override JOE's call, with a note. Every decision is stored and becomes training signal for the evals. | **You** |
+| **Tailor** | For roles you pursue, the closest of your résumés is picked and Claude drafts changes using your own tailoring rules, with a coverage table and questions. | Claude drafts |
+| **Review** | You accept, edit or reject each change. Automatic checks flag invented numbers and anything on your do-not-claim list; flagged changes start as Reject. | **You** |
+| **Export** | Approved changes, coverage and JOE's assessment are saved as a package to paste into your Word template. Mark the role applied. | **You** |
+
+Nothing is sent or submitted on your behalf. The two human checkpoints (decide, review) are deliberate.
+
+**Security and privacy:** keys are stored in the OS credential store, never in files; Gmail access is read-only; job postings are treated as untrusted input (prompt injection); the local app is protected against other websites. See [`SECURITY.md`](SECURITY.md).
+
+## Why it's built this way
+
+| Decision | Why |
+|----------|-----|
+| **Rules decide what's allowed; the model decides within it** ([D005](docs/decisions.md)) | A model left alone can recommend APPLY for a role that breaks a hard constraint, and it's hard to audit why. Rules for location, office days and pay are cheap to check. The model is only needed where a person would also have to weigh things up. The ablation run measures whether this pays off. |
+| **MISS ≠ UNKNOWN** ([D003](docs/decisions.md)) | "The posting doesn't say" shouldn't count as "you don't qualify." Unknowns produce questions instead of penalties, split into ones the candidate can answer and ones that need investigating. |
+| **Every claim needs evidence** ([D006](docs/decisions.md)) | Posting claims need a verbatim quote and candidate claims need a profile fact ID. Both can be checked in code, so this is enforced, not just hoped for. |
+| **Career fit ≠ attainability** | A role can fit perfectly and still be a 3/10 to attain. Combining them into one score hid the most useful signal. |
+| **EXPLORE has a clarification loop** ([D008](docs/decisions.md)) | Questions are split into ones I can answer now and ones that need investigating. Answer them and re-evaluate. |
+
+## How I know whether it works
+
+Full details in [`evals/README.md`](evals/README.md).
+
+- **Dataset:** 18 real postings from my 2026 search, each labeled with my own decision. The postings stay private. Only anonymous IDs and aggregate results are published.
+- **Costly errors, not just accuracy:** the dataset leans toward APPLY, so accuracy flatters a tool that over-applies. The report counts the two mistakes that actually cost me: **missed opportunities** (I applied, tool says SKIP) and **wasted effort** (I skipped, tool says APPLY).
+- **Code checks for every checkable acceptance criterion:** quotes are verbatim, cited facts exist, no forbidden claims, EXPLORE has questions, scores match the outcome.
+- **One LLM judge for one failure mode:** claims about my experience that the cited fact doesn't support. I validate it against my own hand labels (TPR/TNR) before trusting it.
+- **Ablation:** the same cases with the rules switched off, to check whether the hybrid design earns its complexity.
+- **Finder recall:** the title filter keeps 59 of the 60 roles I actually tracked in my 2026 search. The first version kept 48. See [`docs/finder.md`](docs/finder.md).
+- **Leakage test:** the dataset came from cards that mixed posting text with my own scores. A test fails if any of my notes leak into what the model sees. It caught a real leak while I was building the dataset.
+
+### Results
+
+<!-- TODO(after eval run): headline numbers + top failure categories -->
+See [`evals/results/report.md`](evals/results/report.md) and the write-up in [`docs/case-study.md`](docs/case-study.md).
+
+## Run it
+
+```bash
+pip install -e ".[dev]"
+joe set-key                     # stores your Anthropic API key in the OS credential store (never in a file)
+cp data/profile.example.yaml data/private/profile.yaml   # then make it yours
+
+mkdir data/private/resumes      # put your résumés (.docx, .md, .txt) here
+joe serve                       # the whole flow at http://127.0.0.1:5050
+joe evaluate posting.txt        # JSON to stdout
+
+cp data/finder.example.yaml data/private/finder.yaml     # your target companies
+joe detect gitlab okta figma    # which job board each company uses (or paste a job link)
+joe find                        # new roles -> JOE -> digest opens in your browser
+joe decide <key> APPLY "why"    # record your call on a role from the digest
+joe export-labels               # your calls become new eval cases
+
+make test                       # unit tests, no API key needed
+make eval-examples              # evals on the fictional cases
+make eval && make eval-ablation && make report   # evals on your own labeled cases
+```
+
+## Repository map
+
+| Path | What's there |
+|------|--------------|
+| [`docs/spec.md`](docs/spec.md) | The product spec, describing the product as built |
+| [`docs/spec-v1.md`](docs/spec-v1.md) | The original V1 spec, written before any code (archived) |
+| [`docs/decisions.md`](docs/decisions.md) | Decision log, including propagation gaps found and fixed |
+| [`docs/sdd-workflow.md`](docs/sdd-workflow.md) | The reusable spec-driven workflow and its review prompts |
+| [`docs/case-study.md`](docs/case-study.md) | What I learned: the failures, the fixes, what I'd do next |
+| [`SECURITY.md`](SECURITY.md) | Threat model: secrets, personal data, Gmail scope, prompt injection, local web app |
+| [`docs/finder.md`](docs/finder.md) | Job finder design, decisions and how it's evaluated |
+| `joe/` | The tool: extraction, rules, assessment, web app |
+| `joe/finder/` | Job finder: board adapters, prefilter, dedupe store, digest |
+| `evals/` | Checks, judge, runner, report |
+| `tests/` | Unit tests for rules, pipeline, checks and data leakage |
+
+## Built with
+
+Python, Pydantic, Flask, the Claude API, and Claude Code as the coding agent. I wrote the spec, decisions, labels and error analysis; Claude Code implemented against the spec.
+
+— **Aastha Singh** · Product leader focused on AI evaluation and trust · Halifax, Canada

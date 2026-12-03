@@ -1,0 +1,23 @@
+[project]
+name = "job-opportunity-evaluator"
+version = "1.0.0"
+description = "Spec-driven, eval-backed tool that recommends APPLY / EXPLORE / SKIP for a job posting against a candidate profile."
+requires-python = ">=3.11"
+dependencies = ["anthropic>=0.40", "pydantic>=2.6", "PyYAML>=6", "Flask>=3", "keyring>=24", "lxml>=5", "pywin32>=306; sys_platform == 'win32'"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+gmail = ["google-api-python-client>=2", "google-auth-oauthlib>=1"]
+
+[project.scripts]
+joe = "joe.cli:main"
+
+[tool.setuptools]
+packages = ["joe", "evals"]
+
+[tool.setuptools.package-data]
+joe = ["templates/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

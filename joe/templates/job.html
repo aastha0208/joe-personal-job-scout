@@ -1,0 +1,337 @@
+{% extends "base.html" %}
+{% block title %}{{ j['title'] }} · {{ j['company'] }}{% endblock %}
+{% block body %}
+<a href="{{ url_for('inbox') }}" class="muted">← Inbox</a>
+<div class="row" style="margin-top:8px">
+  <div class="grow"><h1>{{ j['title'] }}</h1>
+  <div class="muted">{{ j['company'] }} · {{ j['location'] or 'location not stated' }} · {{ j['source'] }} · first seen {{ j['first_seen'] }}
+    {% if apply_url %} · <a href="{{ apply_url }}" target="_blank" rel="noopener noreferrer">open posting ↗</a>{% endif %}</div></div>
+</div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if notice %}<div class="flag" style="margin:10px 0;font-size:14px">{{ notice }}</div>{% endif %}
+
+{# ---------- 1. Job description ---------- #}
+<div class="card">
+  <h2>1 · Job description</h2>
+  {% if suspicious %}<div class="flag">⚠ This posting contains text that looks like instructions aimed at an AI. JOE and the tailoring step are told to ignore it, but read their output with extra care:
+    <ul>{% for s in suspicious %}<li>“…{{ s }}…”</li>{% endfor %}</ul></div>{% endif %}
+  {% if j['posting'] %}
+    <details><summary class="muted">Show the posting JOE reads</summary><pre class="posting">{{ j['posting'] }}</pre></details>
+  {% else %}
+    <p class="muted">This role came from a job alert and its full description isn't on a job board the finder can read.
+    Open the link, copy the description, and paste it here.</p>
+    <form method="post" action="{{ url_for('save_posting', key=j['key']) }}">{{ csrf_field }}
+      <textarea name="posting" style="min-height:200px" placeholder="Paste the full job description"></textarea>
+      <div style="margin-top:8px"><button>Save description</button></div>
+    </form>
+  {% endif %}
+</div>
+
+{# ---------- 2. JOE ---------- #}
+<div class="card">
+  <div class="row"><h2 class="grow" style="margin:0">2 · JOE's assessment</h2>
+  {% if j['posting'] %}<form method="post" action="{{ url_for('evaluate_job', key=j['key']) }}" data-busy="Evaluating with JOE. This usually takes 30–90 seconds.">{{ csrf_field }}
+    <button class="{% if ev %}secondary{% endif %}">{{ 'Re-evaluate' if ev else 'Evaluate with JOE' }}</button></form>{% endif %}</div>
+  {% if ev %}{% set a = ev.assessment %}
+    {# Short verdict first; the full assessment is one click away (D022). #}
+    <div class="row" style="margin-top:10px"><span class="badge {{ ev.recommendation }}" style="font-size:14px">{{ ev.recommendation|outcome }}</span></div>
+    <p style="margin:10px 0 0"><b>Why:</b> {{ ev.biggest_reason }}<br><b>Risk:</b> {{ ev.biggest_risk }}</p>
+    {% if ev.overridden %}<p class="muted" style="margin:6px 0 0">Your hard constraints only allow {{ ev.allowed_outcomes|map('outcome')|join(' / ') }}, so JOE's {{ ev.model_recommendation|outcome }} became {{ ev.recommendation|outcome }}.</p>{% endif %}
+    {% if ev.lifted_from_skip %}<p style="margin:8px 0 0">On what's known so far this would be a Skip (Job Match {{ ev.job_match }}/10), but {{ ev.unknown_expectations }} of the 11 things you care about are unknown. If they check out it goes up to {{ ev.job_match_if_confirmed }}/10, so JOE says Explore. Your answers below will settle it.</p>{% endif %}
+    {% set qs = ev.questions.candidate_side + ev.questions.role_side %}
+    {% if qs %}{# D024: on every outcome. Every question gets an answer box (D023 about you, D025 about the role). #}
+      <form method="post" action="{{ url_for('answer_questions', key=j['key']) }}" class="answers" style="margin-top:12px"
+            data-busy="Re-evaluating with your answers. This usually takes 30–90 seconds.">{{ csrf_field }}
+        <p style="margin:0"><b>JOE couldn't tell a few things. Your answers could change the verdict:</b></p>
+        {% if ev.questions.candidate_side %}
+        <h3 style="margin:14px 0 0;font-size:15px">About you <span class="muted" style="font-weight:400">· saved to your profile, so future jobs won't ask again</span></h3>
+        {% for q in ev.questions.candidate_side %}
+        <div style="margin-top:10px;font-size:15px;color:inherit">{{ q }}</div>
+        <textarea name="answer_{{ loop.index0 }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="Your answer (leave blank if you're not sure)">{{ known_answers.get(q.strip().lower(), '') }}</textarea>
+        {% endfor %}
+        {% endif %}
+        {% if ev.questions.role_side %}
+        <h3 style="margin:18px 0 0;font-size:15px">About the role <span class="muted" style="font-weight:400">· found out from the recruiter or the company? Tell JOE. Saved with this job</span></h3>
+        {% for q in ev.questions.role_side %}
+        <div style="margin-top:10px;font-size:15px;color:inherit">{{ q }}</div>
+        <textarea name="company_{{ loop.index0 }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="What you found out (leave blank if you don't know yet)">{{ role_answers.get(q.strip(), '') }}</textarea>
+        {% endfor %}
+        {% endif %}
+        <div class="row" style="margin-top:12px"><span class="grow muted">Blank boxes are skipped. One paid re-evaluation.</span>
+          <button>Re-evaluate with my answers</button></div>
+      </form>
+    {% endif %}
+
+    <details style="margin-top:12px"><summary class="muted">Show full assessment</summary>
+    <div class="row" style="margin-top:10px">
+      <b>{{ ev.priority }}</b>
+      <span class="muted">Job Match {{ ev.job_match }}/10 · {{ ev.total }}/110 · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
+    </div>
+    <div class="muted" style="margin-top:4px">{{ ev.priority_reasons|join(' · ') }}</div>
+
+    <h3 style="margin:16px 0 4px;font-size:15px">Role and company in plain English</h3>
+    <p style="margin:0">{{ a.role_summary }}</p>
+    <h3 style="margin:14px 0 4px;font-size:15px">What the role actually owns</h3>
+    <p style="margin:0">{{ a.owns }}</p>
+    <p class="muted" style="margin:4px 0 0">Technical depth: <b>{{ a.technical_depth }}</b> · fit: <b>{{ a.technical_depth_fit }}</b></p>
+
+    <h3 style="margin:14px 0 4px;font-size:15px">Expectation scores</h3>
+    <table><tr><th>Expectation</th><th>Score</th><th>Evidence or limitation</th></tr>
+    {% for e in a.expectations %}<tr><td>{{ e.expectation }}</td><td><b>{{ e.score }}</b>/10</td><td>{{ e.evidence }}</td></tr>{% endfor %}
+    <tr><td><b>Total</b></td><td><b>{{ ev.total }}</b>/110</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr></table>
+
+    {% if a.dealbreakers or a.red_flags or a.recruiter_questions %}
+    <h3 style="margin:14px 0 4px;font-size:15px">Red flags and due diligence</h3>
+    <ul style="margin:0">
+      {% for d in a.dealbreakers %}<li>{% if d.central %}<b>Dealbreaker (central):</b>{% else %}Dealbreaker (minor):{% endif %} {{ d.flag }}{% if d.quote %} <span class="muted">“{{ d.quote }}”</span>{% endif %}</li>{% endfor %}
+      {% for f in a.red_flags %}<li>{{ f }}</li>{% endfor %}
+    </ul>
+    {% if a.recruiter_questions %}<p style="margin:8px 0 0"><b>Ask the recruiter:</b></p><ol style="margin:0">{% for q in a.recruiter_questions %}<li>{{ q }}</li>{% endfor %}</ol>{% endif %}
+    {% endif %}
+
+    <h3 style="margin:14px 0 4px;font-size:15px">Career-direction value: {{ a.career_direction }}</h3>
+    <p style="margin:0">{{ ev.rationale }}</p>
+
+    <h3 style="margin:14px 0 4px;font-size:15px">Final verdict</h3>
+    <table>
+      <tr><td>Job Match</td><td><b>{{ ev.job_match }}/10</b></td></tr>
+      <tr><td>Career Archetype Match</td><td><b>{{ a.archetype_match }}/10</b></td></tr>
+      <tr><td>Career-Direction Alignment</td><td><b>{{ a.direction_alignment }}/10</b></td></tr>
+      <tr><td>Required technical depth</td><td>{{ a.technical_depth }}</td></tr>
+      <tr><td>Technical-depth fit</td><td>{{ a.technical_depth_fit }}</td></tr>
+      <tr><td>Sustainability confidence</td><td>{{ a.sustainability }}</td></tr>
+      <tr><td>Attainability</td><td>{{ a.attainability }}/10</td></tr>
+      <tr><td>Application priority</td><td><b>{{ ev.priority }}</b></td></tr>
+      <tr><td>Most attractive?</td><td>{{ a.verdict.most_attractive }}</td></tr>
+      <tr><td>Largest mismatch?</td><td>{{ a.verdict.largest_mismatch }}</td></tr>
+      <tr><td>Work or mainly company/title?</td><td>{{ a.verdict.work_or_title }}</td></tr>
+      <tr><td>Likely day-to-day?</td><td>{{ a.verdict.day_to_day }}</td></tr>
+      <tr><td>Real authority and visible mandate?</td><td>{{ a.verdict.real_authority }}</td></tr>
+      <tr><td>Product judgment or engineering implementation?</td><td>{{ a.verdict.judgment_or_implementation }}</td></tr>
+      <tr><td>Technical expectations energizing, manageable or draining?</td><td>{{ a.verdict.technical_feel }}</td></tr>
+      <tr><td>Advances my career direction?</td><td>{{ a.verdict.advances_direction }}</td></tr>
+      <tr><td>Realistic now or long-term destination?</td><td>{{ a.verdict.realistic_now }}</td></tr>
+    </table>
+
+    <details style="margin-top:8px"><summary class="muted">Hard constraints and requirements</summary>
+      <table><tr><th>Constraint</th><th>Result</th><th>Why</th></tr>
+      {% for name, g in ev.gates.items() %}<tr><td>{{ name.replace('_',' ') }}</td><td class="{{ g.status }}">{{ g.status }}</td><td>{{ g.reason }}{% if g.quote %}<div class="muted">“{{ g.quote }}”</div>{% endif %}</td></tr>{% endfor %}</table>
+      <table style="margin-top:10px"><tr><th>Requirement</th><th>Status</th><th>Evidence</th></tr>
+      {% for r in ev.requirements %}<tr><td>{{ r.text }}{% if not r.must_have %} <span class="muted">(preferred)</span>{% endif %}</td><td class="{{ r.status }}">{{ r.status }}</td><td>{{ r.fact_ids|join(', ') }} {{ r.note }}</td></tr>{% endfor %}</table>
+    </details>
+    </details>
+  {% elif j['posting'] %}<p class="muted">Not evaluated yet.</p>{% endif %}
+</div>
+
+{# ---------- 3. Your decision ---------- #}
+<div class="card">
+  <h2>3 · Your decision</h2>
+  {% if j['my_decision'] %}<p>You chose <span class="badge {{ j['my_decision'] }}">{{ j['my_decision']|outcome }}</span>{% if j['my_note'] %} · “{{ j['my_note'] }}”{% endif %}
+    {% if ev and ev.recommendation != j['my_decision'] %}<span class="muted"> (JOE said {{ ev.recommendation|outcome }}; your call is saved as feedback)</span>{% endif %}</p>{% endif %}
+  <form method="post" action="{{ url_for('decide', key=j['key']) }}" class="row">{{ csrf_field }}
+    <div class="grow"><input type="text" name="note" placeholder="Why? (optional, but it's how the tool learns your judgment)" value="{{ j['my_note'] or '' }}"></div>
+    <button name="decision" value="APPLY">Pursue</button>
+    <button name="decision" value="EXPLORE" class="secondary">Explore</button>
+    <button name="decision" value="SKIP" class="secondary">Skip</button>
+  </form>
+</div>
+
+{# ---------- 4. Tailor ---------- #}
+{% if j['my_decision'] in ('APPLY', 'EXPLORE') or tailoring %}
+<div class="card" id="tailor">
+  <h2>4 · Tailor your résumé</h2>
+  {% if not ranked %}
+    <p class="muted">Put your résumés (.docx, .md or .txt) in <code>{{ resumes_dir }}</code>, then reload this page.
+    Tailored versions work best: the closest one is picked automatically.</p>
+  {% else %}
+  <form method="post" action="{{ url_for('tailor_job', key=j['key']) }}" class="row" data-busy="Drafting tailored changes. This usually takes 1–3 minutes.">{{ csrf_field }}
+    <div class="grow"><label>Start from (closest first)</label>
+    <select name="resume" id="resumepick">{% for r in ranked %}<option value="{{ r.path.name }}" {% if j['resume_file'] == r.path.name %}selected{% endif %}>{{ r.path.name }} — {% if r.total %}covers {{ r.covered|length }} of {{ r.total }} requirements{% else %}word match {{ '%.0f'|format(r.score*100) }}%{% endif %}{% if r.made_for_company %} · made for {{ j['company'] }}{% endif %}</option>{% endfor %}
+      <option value="__add__">+ Add a résumé…</option></select></div>
+    <button class="{% if tailoring %}secondary{% endif %}">{{ 'Re-tailor' if tailoring else 'Draft tailored changes' }}</button>
+  </form>
+  {% endif %}
+  {# D030: what the selected résumé covers. One block per résumé; the script shows the selected one. #}
+  {% if ranked and ranked[0].total %}
+  {% set sel = j['resume_file'] if j['resume_file'] in ranked|map(attribute='path')|map(attribute='name')|list else ranked[0].path.name %}
+  {% for r in ranked %}
+  <details class="coverage" data-resume="{{ r.path.name }}" style="margin-top:10px{% if r.path.name != sel %};display:none{% endif %}">
+    <summary class="muted">What {{ r.path.name }} covers: {{ r.covered|length }} of {{ r.total }} requirements ({{ r.musts_covered }} must-have)</summary>
+    <ul style="margin:6px 0 0;padding-left:18px;font-size:14px">
+      {% for t in r.covered %}<li style="list-style:'✓  '">{{ t }}</li>{% endfor %}
+      {% for t in r.missing %}<li class="muted" style="list-style:'✗  '">{{ t }}</li>{% endfor %}
+    </ul>
+    <p class="muted" style="margin:6px 0 0;font-size:13px">A quick word check to pick a starting point, not JOE's judgement: tailoring can still bring out experience worded differently.</p>
+  </details>
+  {% endfor %}
+  {% endif %}
+  {# D029: add another starting résumé; it's kept for every role. #}
+  <details id="addresume" style="margin-top:12px" {% if not ranked %}open{% endif %}><summary class="muted">+ Add a résumé</summary>
+    <form method="post" action="{{ url_for('add_resume', key=j['key']) }}" enctype="multipart/form-data" class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap" id="addresumeform">{{ csrf_field }}
+      <input type="file" name="file" id="resumefile" accept=".docx,.md,.txt" required style="flex:1;min-width:220px">
+      <button class="secondary">Add résumé</button>
+    </form>
+    <p class="muted" style="margin:6px 0 0;font-size:13px">Word (.docx) keeps your layout in the tailored copy. It's saved with your other résumés, offered for every role, and selected for this one. Name it after the role or company (e.g. Sam_Rivera_AI_PM.docx) so it's easy to pick.</p>
+  </details>
+</div>
+{% endif %}
+
+{# ---------- 5. Review ---------- #}
+{% if tailoring %}
+<div class="card" id="review">
+  <h2>5 · Review each change</h2>
+  <p class="muted">From <b>{{ j['resume_file'] }}</b> · drafted {{ j['tailored_at'] }} · headline: <b>{{ split_title(tailoring.title_used)[0] }}</b>{% if split_title(tailoring.title_used)[1] %} <small>({{ split_title(tailoring.title_used)[1] }})</small>{% endif %}.
+  Nothing is used until you approve it. Yellow notes are automatic checks: a number not found in your résumé or confirmed facts, or something on your do-not-claim list.</p>
+  <form method="post" action="{{ url_for('approve', key=j['key']) }}" data-busy="Building your tailored Word résumé and PDF. This takes 10–40 seconds.">{{ csrf_field }}
+  {% for c in tailoring.changes %}
+    <div class="card" style="margin:10px 0">
+      <div class="row"><b class="grow">{{ c.location }}</b><span class="pill">{{ c.section.replace('_',' ') }}</span></div>
+      {% set d = (c.original, c.proposed)|diffwords %}
+      <div class="sbs">
+        <div class="now"><span class="lbl">Now</span>{% if c.original %}{{ d[0] }}{% else %}<span class="muted">(new {{ c.section.replace('_',' ') }})</span>{% endif %}</div>
+        <div class="prop"><span class="lbl">Proposed</span>{{ d[1] }}</div>
+      </div>
+      <div class="muted" style="margin-top:4px">Why: {{ c.why }}</div>
+      {% for f in c.flags %}<div class="flag">⚠ {{ f }}</div>{% endfor %}
+      <div class="row" style="margin-top:8px">
+        <label><input type="radio" name="action_{{ c.id }}" value="accept" {% if not c.flags %}checked{% endif %}> Accept</label>
+        <label><input type="radio" name="action_{{ c.id }}" value="edit"> Edit</label>
+        <label><input type="radio" name="action_{{ c.id }}" value="reject" {% if c.flags %}checked{% endif %}> Reject</label>
+      </div>
+      <div class="editbox" data-change="{{ c.id }}"><label style="margin-top:6px;display:block">Your version</label>
+      <textarea name="text_{{ c.id }}" style="min-height:60px" placeholder="Your version (used if Edit is selected)">{{ c.proposed }}</textarea></div>
+    </div>
+  {% endfor %}
+  <h2 style="margin-top:16px">Coverage</h2>
+  <table><tr><th>Requirement</th><th>Kind</th><th>Where</th><th>Status</th></tr>
+  {% for r in tailoring.coverage %}<tr><td>{{ r.requirement }}</td><td>{{ r.kind }}</td><td>{{ r.where }}</td><td class="{{ r.status }}">{{ r.status }}</td></tr>{% endfor %}</table>
+  {% if tailoring.questions %}<h2 style="margin-top:16px">Questions for you</h2><ul>{% for q in tailoring.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
+  <div style="margin-top:14px"><button>Approve and export</button> <span class="muted">Flagged changes start as Reject.</span></div>
+  </form>
+</div>
+{% endif %}
+
+{# ---------- 6. Approved ---------- #}
+{% if approved %}
+<div class="card" id="approved">
+  <h2>6 · Approved</h2>
+  <p>{{ approved.changes|length }} change(s) approved{% if approved.rejected %}, {{ approved.rejected|length }} rejected{% endif %} · {{ j['approved_at'] }}.</p>
+  {% set ex = approved.export or {} %}
+  {% if ex.docx %}
+  <p>Your tailored résumé is ready: your approved changes, written into a copy of <b>{{ j['resume_file'] }}</b> with its layout and fonts kept.</p>
+  <div class="row" style="gap:8px;flex-wrap:wrap">
+    {% if ex.pdf %}<a class="btn" href="{{ url_for('export_file', key=j['key'], name=ex.pdf) }}" target="_blank">Preview PDF</a>
+    <a class="btn secondary" href="{{ url_for('export_file', key=j['key'], name=ex.pdf, download=1) }}">Download PDF</a>{% endif %}
+    <a class="btn secondary" href="{{ url_for('export_file', key=j['key'], name=ex.docx) }}">Download Word</a>
+    <form method="post" action="{{ url_for('open_folder', key=j['key']) }}" style="margin:0">{{ csrf_field }}<button class="secondary">Open folder</button></form>
+  </div>
+  {% if not ex.pdf %}<p class="flag" style="margin-top:8px">No PDF yet: {{ ex.message }}</p>{% endif %}
+  {% for w in ex.warnings or [] %}<p class="flag" style="margin-top:8px">⚠ {{ w }}</p>{% endfor %}
+  {% if ex.not_placed %}<p class="flag" style="margin-top:8px">⚠ Couldn't find where these go, so they're only in résumé-changes: {{ ex.not_placed|join(', ') }}. Paste them in Word yourself.</p>{% endif %}
+  <p style="margin-top:10px">Also here: <a href="{{ url_for('export_file', key=j['key'], name='resume-changes.md') }}" target="_blank">résumé changes, coverage and open questions</a>.</p>
+  {% else %}
+  {% if ex.message %}<p class="flag">{{ ex.message }}</p>{% endif %}
+  <div class="row" style="gap:8px;flex-wrap:wrap">
+    <a class="btn" href="{{ url_for('export_file', key=j['key'], name='resume-changes.md') }}" target="_blank">Open résumé changes</a>
+    <form method="post" action="{{ url_for('open_folder', key=j['key']) }}" style="margin:0">{{ csrf_field }}<button class="secondary">Open folder</button></form>
+  </div>
+  {% endif %}
+  {% if folder_opened %}<p class="flag" style="margin-top:8px">Opened the folder in File Explorer. Windows often puts it <b>behind this browser window</b>: look for it on the taskbar. Or copy the path below into the upload box.</p>{% endif %}
+  {% if folder_path %}<div class="row" style="margin-top:8px;gap:8px"><span class="muted">Saved in</span>
+    <code id="fpath" style="flex:1;overflow-wrap:anywhere">{{ folder_path }}</code>
+    <button type="button" class="secondary" style="padding:4px 10px;font-size:13px" onclick="navigator.clipboard.writeText(document.getElementById('fpath').textContent).then(()=>{this.textContent='Copied'})">Copy path</button></div>
+  <p class="muted" style="margin-top:4px;font-size:13px">With the posting and JOE's assessment. When a job site asks you to upload, paste this path into the file dialog's address bar.</p>
+  {% else %}<p class="muted" style="margin-top:8px">Saved in <code>{{ j['export_dir'] }}</code> inside your project folder, with the posting and JOE's assessment.</p>{% endif %}
+</div>
+
+{# ---------- 7. Apply (D028): JOE opens the posting and hands you the file; you submit. ---------- #}
+{% set ex7 = approved.export or {} %}
+{% set upload = ex7.pdf or ex7.docx %}
+<div class="card" id="apply">
+  <h2>7 · Apply</h2>
+  {% if j['status'] == 'applied' %}
+    <p><span class="badge APPLY">APPLIED</span> {{ j['applied_at'] }}{% if apply_url %} · <a href="{{ apply_url }}" target="_blank" rel="noopener noreferrer">view the posting ↗</a>{% endif %}</p>
+  {% else %}
+    {% if apply_url %}
+    <div class="row" style="gap:10px;flex-wrap:wrap">
+      <a class="btn" id="applybtn" href="{{ apply_url }}" target="_blank" rel="noopener noreferrer">Apply on {{ j['company'] }}'s site ↗</a>
+      <span class="muted">Opens the posting in a new tab. Press Apply there and fill in their form.</span>
+    </div>
+    {% else %}
+    <p class="muted" style="margin:0 0 6px">This job has no link yet. Paste the posting's link once and the Apply button appears.</p>
+    <form method="post" action="{{ url_for('save_link', key=j['key']) }}" class="row" style="gap:8px">{{ csrf_field }}
+      <input type="url" name="url" placeholder="https://jobs.example.com/senior-product-manager" required style="flex:1">
+      <button class="secondary">Save link</button></form>
+    {% endif %}
+
+    <div style="margin-top:14px">
+      {% if upload and folder_path %}
+      <b>Upload this résumé:</b> <code>{{ upload }}</code>
+      <div class="row" style="gap:8px;margin-top:4px">
+        <code id="filepath" class="muted" style="flex:1;overflow-wrap:anywhere;font-size:13px">{{ folder_path }}\{{ upload }}</code>
+        <button type="button" class="secondary" style="padding:4px 10px;font-size:13px" onclick="navigator.clipboard.writeText(document.getElementById('filepath').textContent).then(()=>{this.textContent='Copied'})">Copy path</button>
+      </div>
+      <p class="muted" style="margin:4px 0 0;font-size:13px">In the site's upload box, paste this into the file picker's name field and press Enter.</p>
+      {% else %}
+      <p class="muted" style="margin:0">No tailored Word or PDF file for this job. Make the changes from “résumé changes” in Word, then upload that file.</p>
+      {% endif %}
+    </div>
+
+    <div id="submitted" style="display:none;margin-top:14px" class="flag">
+      <b>Did you submit it?</b>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <form method="post" action="{{ url_for('applied', key=j['key']) }}" class="inline">{{ csrf_field }}<button>Yes, mark as applied</button></form>
+        <button type="button" class="secondary" onclick="document.getElementById('submitted').style.display='none'">Not yet</button>
+      </div>
+    </div>
+    <form method="post" action="{{ url_for('applied', key=j['key']) }}" id="markapplied" style="margin-top:14px">{{ csrf_field }}
+      <button class="secondary">Mark as applied</button></form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+  // D035: the edit box shows only when Edit is chosen for that change (without JavaScript it always shows).
+  document.querySelectorAll(".editbox").forEach(box => {
+    const id = box.dataset.change, radios = document.querySelectorAll(`input[name='action_${id}']`);
+    const sync = () => {
+      const edit = document.querySelector(`input[name='action_${id}'][value='edit']`).checked;
+      box.style.display = edit ? "" : "none";
+      if (edit) { const t = box.querySelector("textarea"); if (typeof fitBox === "function") fitBox(t); }
+    };
+    radios.forEach(r => r.addEventListener("change", sync));
+    sync();
+  });
+  // D029: "+ Add a résumé…" in the dropdown opens the file picker; picking a file adds it straight away.
+  (function () {
+    const pick = document.getElementById("resumepick"), file = document.getElementById("resumefile");
+    if (!pick || !file) return;
+    let last = pick.value === "__add__" ? (pick.options[0] || {}).value : pick.value;
+    const showCoverage = () => document.querySelectorAll(".coverage").forEach(d => {
+      d.style.display = d.dataset.resume === pick.value ? "" : "none"; });
+    pick.addEventListener("change", () => {
+      if (pick.value !== "__add__") { last = pick.value; showCoverage(); return; }
+      pick.value = last;  // keep the real résumé selected until the new one is added
+      document.getElementById("addresume").open = true;
+      file.click();
+    });
+    file.addEventListener("change", () => { if (file.files.length) document.getElementById("addresumeform").submit(); });
+  })();
+  // D028: after you go off to apply, ask on your return whether you submitted it.
+  (function () {
+    const btn = document.getElementById("applybtn"), ask = document.getElementById("submitted");
+    if (!btn || !ask) return;
+    let away = false;
+    btn.addEventListener("click", () => { away = true; });
+    window.addEventListener("focus", () => {
+      if (!away) return;
+      away = false;
+      ask.style.display = "block";
+      document.getElementById("markapplied").style.display = "none";
+      ask.scrollIntoView({block: "center"});
+    });
+  })();
+</script>
+
+{% endblock %}
