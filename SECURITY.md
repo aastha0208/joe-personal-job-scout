@@ -16,7 +16,7 @@ This tool handles a person's career data, a Claude API key, and (optionally) rea
 
 - Profile, résumés, postings, decisions and exports live in `data/private/` (git-ignored).
 - Cached model responses (which contain personal data) live in `%LOCALAPPDATA%` on Windows or `~/.cache` elsewhere, outside the project folder.
-- **Sent to Anthropic's API:** the posting, the profile facts, and, for tailoring, the chosen résumé's text. That is the tool's purpose. Check the current API data-use terms in your Anthropic Console account.
+- **Sent to Anthropic's API** (the tool's purpose; step by step in [`docs/architecture.md`](docs/architecture.md)): the posting and any answers you give about the company; for scoring, your evaluation rubric, career archetype and profile (facts, constraints, direction, do-not-claim list, saved answers); for tailoring, your tailoring rules and the chosen résumé's text. Running the job finder sends nothing to the API. Check the current API data-use terms in your Anthropic Console account.
 - **Recommended:** keep the project folder outside any cloud-synced folder.
 
 ## 3. Least-privilege Gmail access (D017)

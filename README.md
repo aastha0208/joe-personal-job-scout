@@ -32,12 +32,14 @@ Everything runs in one local web app (`joe serve`):
 
 | Step | What happens | Who decides |
 |------|--------------|-------------|
-| **Find** | The job finder checks target companies' boards and job-alert emails for new, relevant roles. Or paste a posting by hand. | Filters |
-| **Evaluate** | JOE scores the role on the candidate's own rubric (11 expectations, technical depth, career direction, archetype match, dealbreakers), runs hard-constraint checks, and **code** turns the scores into a priority tier and APPLY / EXPLORE / SKIP. | JOE + rules |
-| **Decide** | You confirm or override JOE's call, with a note. Every decision is stored and becomes training signal for the evals. | **You** |
-| **Tailor** | For roles you pursue, the closest of your résumés is picked and Claude drafts changes using your own tailoring rules, with a coverage table and questions. | Claude drafts |
-| **Review** | You accept, edit or reject each change. Automatic checks flag invented numbers and anything on your do-not-claim list; flagged changes start as Reject. | **You** |
-| **Export** | Approved changes, coverage and JOE's assessment are saved as a package to paste into your Word template. Mark the role applied. | **You** |
+| **Find** | The job finder checks followed companies' job boards (no AI) and keeps roles that match the title and location filters. Or paste a posting into **Add a job**. | Filters |
+| **Evaluate** | AI reads the posting and scores it on the candidate's own rubric (11 expectations, attainability, direction, dealbreakers). **Code** runs the hard checks and turns the scores into a tier and Pursue / Explore / Skip. JOE lists what it couldn't tell; answers are remembered. | AI scores, code decides |
+| **Decide** | You confirm or override JOE's call, with a note. Disagreements become eval labels. | **You** |
+| **Tailor** | The starting résumé that covers the most requirements is suggested; AI drafts changes using your tailoring rules. | AI drafts |
+| **Review** | Now and Proposed side by side; accept, edit or reject each change. Code flags invented numbers and anything on your do-not-claim list. | **You** |
+| **Export and apply** | Approved changes are written into a copy of your Word résumé (layout kept) and saved as PDF. **Apply** opens the company's posting and names the file to upload; you submit. | **You** |
+
+Which steps use AI, what each sends, and what it costs: [`docs/architecture.md`](docs/architecture.md).
 
 Nothing is sent or submitted on your behalf. The two human checkpoints (decide, review) are deliberate.
 
@@ -47,7 +49,7 @@ Nothing is sent or submitted on your behalf. The two human checkpoints (decide, 
 
 | Decision | Why |
 |----------|-----|
-| **Rules decide what's allowed; the model decides within it** ([D005](docs/decisions.md)) | A model left alone can recommend APPLY for a role that breaks a hard constraint, and it's hard to audit why. Rules for location, office days and pay are cheap to check. The model is only needed where a person would also have to weigh things up. The ablation run measures whether this pays off. |
+| **The model scores; code decides** ([D005](docs/decisions.md), [D019](docs/decisions.md)) | A model left alone can recommend APPLY for a role that breaks a hard constraint, and it's hard to audit why. Rules check location, office days and pay; the model only scores what needs judgement, and code turns those scores into the verdict. The ablation run measures whether the rules pay off. |
 | **MISS ≠ UNKNOWN** ([D003](docs/decisions.md)) | "The posting doesn't say" shouldn't count as "you don't qualify." Unknowns produce questions instead of penalties, split into ones the candidate can answer and ones that need investigating. |
 | **Every claim needs evidence** ([D006](docs/decisions.md)) | Posting claims need a verbatim quote and candidate claims need a profile fact ID. Both can be checked in code, so this is enforced, not just hoped for. |
 | **Career fit ≠ attainability** | A role can fit perfectly and still be a 3/10 to attain. Combining them into one score hid the most useful signal. |
@@ -97,6 +99,7 @@ make eval && make eval-ablation && make report   # evals on your own labeled cas
 | Path | What's there |
 |------|--------------|
 | [`docs/spec.md`](docs/spec.md) | The product spec, describing the product as built |
+| [`docs/architecture.md`](docs/architecture.md) | Components, the AI steps (what each sends, model, cost), where data lives |
 | [`docs/spec-v1.md`](docs/spec-v1.md) | The original V1 spec, written before any code (archived) |
 | [`docs/decisions.md`](docs/decisions.md) | Decision log, including propagation gaps found and fixed |
 | [`docs/sdd-workflow.md`](docs/sdd-workflow.md) | The reusable spec-driven workflow and its review prompts |
