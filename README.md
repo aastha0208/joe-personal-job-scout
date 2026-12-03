@@ -1,5 +1,7 @@
 # Meet JOE, your personal job scout
 
+![Status: in progress](https://img.shields.io/badge/status-in%20progress-orange)
+
 > **Status: work in progress.** JOE is a working tool I use in my own job search and still build on. The eval results and the case study are being finished: see [`docs/case-study.md`](docs/case-study.md) for the plan and [`docs/decisions.md`](docs/decisions.md) for every decision so far.
 
 *Worth applying? JOE checks, so you don't have to. It judges every role against what you care about, not a generic match score.*
