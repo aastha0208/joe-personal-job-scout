@@ -30,31 +30,34 @@ profile ────────────────────────
 
 You need Python 3.11+ and an [Anthropic API key](https://console.anthropic.com/). Commands are for Windows PowerShell; on macOS/Linux use `source .venv/bin/activate` and `cp` instead of `Copy-Item`.
 
-1. **Get the code and install it**
+1. **Get the code**
    ```powershell
    git clone https://github.com/aastha0208/joe-personal-job-scout.git
    cd joe-personal-job-scout
    python -m venv .venv
    .venv\Scripts\Activate.ps1
+   ```
+2. **Install JOE and its dependencies** (first time only, or after a dependency change)
+   ```powershell
    pip install -e ".[dev]"
    ```
-2. **Store your API key** (saved in the OS credential store, never in a file)
+3. **Store your API key** (saved in the OS credential store, never in a file)
    ```powershell
    python -m joe set-key
    python -m joe check-key
    ```
-3. **Create your profile** from the fictional example. Everything in `data/private/` stays on your machine and is git-ignored.
+4. **Create your profile** from the fictional example. Everything in `data/private/` stays on your machine and is git-ignored.
    ```powershell
    New-Item -ItemType Directory -Force data\private\resumes
    Copy-Item data\profile.example.yaml data\private\profile.yaml
    ```
    Edit `data/private/profile.yaml` to describe yourself, and drop your résumés (`.docx`, `.md`, `.txt`) into `data/private/resumes/` if you want tailoring.
-4. **Start the app** and open http://127.0.0.1:5050
+5. **Start the app** and open http://127.0.0.1:5050
    ```powershell
    python -m joe serve
    ```
    Click **Add a job**, paste a posting, and JOE returns Pursue / Explore / Skip with its reasons.
-5. **Optional: find jobs automatically.** List your target companies, then run the finder.
+6. **Optional: find jobs automatically.** List your target companies, then run the finder.
    ```powershell
    Copy-Item data\finder.example.yaml data\private\finder.yaml
    python -m joe find
