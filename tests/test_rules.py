@@ -92,3 +92,22 @@ def test_home_city_with_unstated_arrangement_passes():
     assert s["location"] == "pass" and "EXPLORE" in allowed
     assert gates(arr="remote", loc="Remote - Nova Scotia only")[0]["location"] == "pass"
     assert gates(loc="Based out of Calgary")[0]["location"] == "fail"  # elsewhere still fails
+
+
+def test_home_city_hybrid_allowance_uses_maximum_required_days():
+    constraints = PROFILE.constraints.model_copy(update={"home_city_hybrid_max_office_days_per_week": 4})
+    profile = PROFILE.model_copy(update={"constraints": constraints})
+    cases = [
+        ("hybrid", "Halifax, NS", "3-4", "pass"),
+        ("hybrid", "Halifax", "4 to 5", "fail"),
+        ("hybrid", "Sydney, NS", "3", "fail"),
+        ("hybrid", "Toronto, ON", "3", "fail"),
+        ("hybrid", None, "3-4", "unknown"),
+        ("hybrid", "Halifax", None, "unknown"),
+        ("onsite", "Halifax", None, "fail"),
+    ]
+    for arrangement, location, days, expected in cases:
+        result = run_gates(facts(arrangement, location, days), profile)
+        assert result["office_days"].status == expected
+        if expected == "pass":
+            assert "APPLY" in allowed_outcomes(result)

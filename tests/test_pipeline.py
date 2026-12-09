@@ -32,12 +32,12 @@ EXPECTATION_NAMES = [
 ]
 
 
-def make_assess(scores=(8,) * 11, attainability=7, dealbreakers=(), **over):
+def make_assess(scores=(1,) * 7 + (0.5,) * 4, attainability=7, dealbreakers=(), **over):
     a = {
         "role_summary": "B2B analytics SaaS adding an AI assistant; an AI product role.",
         "owns": "Central: AI assistant roadmap and quality bars. Secondary: launch.",
         "technical_depth": "Moderate", "technical_depth_fit": "Comfortable",
-        "expectations": [{"expectation": n, "score": sc, "evidence": "Posting: owns AI quality bars"}
+        "expectations": [{"expectation": n, "rating": sc, "evidence": "Posting: owns AI quality bars"}
                          for n, sc in zip(EXPECTATION_NAMES, scores)],
         "attainability": attainability, "feasibility": 9,
         "career_direction": "Direct target", "archetype_match": 8, "direction_alignment": 9, "sustainability": "High",
@@ -114,7 +114,7 @@ def test_forbidden_claim_fails_ac5_but_negation_is_ok():
 
 
 def test_explore_without_questions_fails_ac6():
-    a = make_assess(scores=(7,) * 11)  # 7.0 -> Selective stretch -> EXPLORE
+    a = make_assess(scores=(1,) * 5 + (0.5,) * 6)  # 7.3 -> Selective stretch -> EXPLORE
     assert run(assess=a).recommendation == "EXPLORE"
     assert run_checks(run(assess=a), POSTING, PROFILE)["AC6 EXPLORE has questions"][0] is False
 
@@ -127,12 +127,12 @@ def test_high_score_without_evidence_fails():
 
 def test_tier_rules():
     ev = run()
-    assert (ev.total, ev.job_match, ev.priority, ev.recommendation) == (88, 8.0, "Top priority", "APPLY")
-    ev = run(assess=make_assess(scores=(7, 8, 7, 8, 8, 7, 8, 7, 8, 8, 8)))  # 84/110 = 7.6
+    assert (ev.total, ev.job_match, ev.priority, ev.recommendation) == (9, 8.2, "Top priority", "APPLY")
+    ev = run(assess=make_assess(scores=(1,) * 6 + (0.5,) * 5))  # 8.5/11 = 7.7/10
     assert (ev.priority, ev.recommendation) == ("Apply", "APPLY")
-    ev = run(assess=make_assess(scores=(6,) * 11))
+    ev = run(assess=make_assess(scores=(1,) * 2 + (0.5,) * 9))
     assert (ev.priority, ev.recommendation) == ("Low priority", "SKIP")
-    ev = run(assess=make_assess(scores=(4,) * 11))
+    ev = run(assess=make_assess(scores=(0.5,) * 11))
     assert ev.priority == "Do not prioritize"
 
 
@@ -145,56 +145,56 @@ def test_central_dealbreaker_caps_at_low_priority():
 
 
 def test_low_attainability_caps_at_selective_stretch():
-    ev = run(assess=make_assess(scores=(9,) * 11, attainability=3))
+    ev = run(assess=make_assess(scores=(1,) * 11, attainability=3))
     assert ev.priority == "Selective stretch" and ev.recommendation == "EXPLORE"
 
 
-def test_missing_expectations_count_as_not_evidenced():
+def test_missing_expectations_are_unknown():
     a = copy.deepcopy(ASSESS)
     a["expectations"] = a["expectations"][:9]
     ev = run(assess=a)
-    assert len(ev.assessment.expectations) == 11 and ev.assessment.expectations[-1].score == 5
-    assert ev.total == 8 * 9 + 5 * 2
+    assert len(ev.assessment.expectations) == 11 and ev.assessment.expectations[-1].rating is None
+    assert ev.total == 9 and ev.unknown_expectations == 2
 
 
 # ---------- D026: no Skip on unknowns alone ----------
 def _mixed(scores, unknown_at, **over):
-    """Expectations where the positions in unknown_at are 'Not evidenced' (the rubric's 5/10)."""
-    exps = [{"expectation": n, "score": sc,
+    """Mark the selected expectations Unknown."""
+    exps = [{"expectation": n, "rating": None if i in unknown_at else sc,
              "evidence": "Not evidenced; not a positive signal." if i in unknown_at else "Posting: owns AI quality bars"}
             for i, (n, sc) in enumerate(zip(EXPECTATION_NAMES, scores))]
     return make_assess(expectations=exps, **over)
 
 
-TROLLEY_LIKE = (6, 7, 5, 7, 6, 6, 5, 5, 5, 5, 7)  # 5.8 on the evidence: Low priority
+MIXED_RATINGS = (1, 1, 0, 1, 0.5, 0, 0, 0, 0, 0, 0)
 
 
 def test_skip_resting_on_unknowns_becomes_explore():
-    ev = run(assess=_mixed(TROLLEY_LIKE, {2, 6, 7, 9}, attainability=4))
-    assert ev.job_match == 5.8 and ev.priority == "Low priority"  # the rubric's own numbers are unchanged
+    ev = run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}, attainability=4))
+    assert ev.job_match == 5.0 and ev.priority == "Do not prioritize"
     assert ev.recommendation == "EXPLORE" and ev.lifted_from_skip
-    assert ev.unknown_expectations == 4 and ev.job_match_if_confirmed == 6.9
+    assert ev.unknown_expectations == 4 and ev.job_match_if_confirmed == 6.8
     assert any("4 of 11 expectations unknown" in r for r in ev.priority_reasons)
 
 
 def test_skip_on_evidence_stays_skip():
-    assert run(assess=_mixed(TROLLEY_LIKE, set())).recommendation == "SKIP"  # nothing unknown
-    assert run(assess=_mixed((3,) * 11, {0, 1})).recommendation == "SKIP"  # best case still Low
+    assert run(assess=_mixed(MIXED_RATINGS, set())).recommendation == "SKIP"  # nothing unknown
+    assert run(assess=_mixed((0,) * 11, {0, 1})).recommendation == "SKIP"  # best case still Low
     central = [{"flag": "Mainly delivery administration", "central": True, "quote": ""}]
-    ev = run(assess=_mixed(TROLLEY_LIKE, {2, 6, 7, 9}, dealbreakers=central))
+    ev = run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}, dealbreakers=central))
     assert ev.recommendation == "SKIP" and not ev.lifted_from_skip  # a known dealbreaker still decides
 
 
 def test_lift_respects_failed_hard_checks():
     from joe.rules import lift_unknown_skip, nearest_allowed
-    outcome, why = lift_unknown_skip("SKIP", list(TROLLEY_LIKE), [i in {2, 6, 7, 9} for i in range(11)], [], 7)
+    outcome, why = lift_unknown_skip("SKIP", [10, 10, 5, 10, 5, 0, 5, 5, 0, 5, 0], [i in {2, 6, 7, 9} for i in range(11)], [], 7)
     assert outcome == "EXPLORE" and why
     assert nearest_allowed(outcome, ["SKIP"]) == "SKIP"  # e.g. location check failed: only Skip allowed
 
 
 def test_recompute_matches_a_fresh_evaluation():
     from joe.rules import recompute_outcome
-    for assess in (ASSESS, _mixed(TROLLEY_LIKE, {2, 6, 7, 9}, attainability=4), _mixed((3,) * 11, {0})):
+    for assess in (ASSESS, _mixed(MIXED_RATINGS, {2, 6, 7, 9}, attainability=4), _mixed((0,) * 11, {0})):
         ev = json.loads(run(assess=assess).model_dump_json())
         assert recompute_outcome(ev) == ev  # same rules, same answer: nothing changes
 
@@ -203,8 +203,12 @@ def test_recompute_updates_old_saved_verdicts(tmp_path):
     """`joe recompute`: an evaluation saved before D026 is lifted from its saved scores, for free."""
     from joe.finder.sources import Job
     from joe.finder.store import Store
-    ev = json.loads(run(assess=_mixed(TROLLEY_LIKE, {2, 6, 7, 9}, attainability=4)).model_dump_json())
+    ev = json.loads(run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}, attainability=4)).model_dump_json())
     old = {k: v for k, v in ev.items() if k not in ("unknown_expectations", "job_match_if_confirmed", "lifted_from_skip")}
+    legacy_scores = (6, 7, 5, 7, 6, 6, 5, 5, 5, 5, 7)
+    for expectation, score in zip(old["assessment"]["expectations"], legacy_scores):
+        del expectation["rating"]
+        expectation["score"] = score
     old.update(recommendation="SKIP", model_recommendation="SKIP", overridden=False,
                priority_reasons=["Job Match 5.8/10 → Low priority"])
     s = Store(tmp_path / "j.sqlite")
@@ -215,6 +219,7 @@ def test_recompute_updates_old_saved_verdicts(tmp_path):
     assert s.recompute_outcomes() == [(j.key, "SKIP", "EXPLORE")]
     row = s.get(j.key)
     assert row["recommendation"] == "EXPLORE" and json.loads(row["evaluation"])["lifted_from_skip"]
+    assert json.loads(row["evaluation"])["job_match_if_confirmed"] == 6.9
     assert row["my_decision"] == "APPLY" and row["status"] == "pursuing"  # your call is untouched
     assert s.recompute_outcomes() == []  # running again changes nothing
 

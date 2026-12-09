@@ -93,12 +93,20 @@ def office_gate(facts: PostingFacts, profile: Profile) -> GateResult:
         days = 5
     else:
         raw = facts.office_days_per_week.value
-        m = re.search(r"\d+(\.\d+)?", raw or "")
+        m = re.search(r"(\d+(?:\.\d+)?)(?:\s*(?:[-–—]|\bto\b)\s*(\d+(?:\.\d+)?))?", raw or "")
         if arr == "unstated" and not m:
             return GateResult(status="unknown", reason="Work arrangement not stated", quote=q)
         if not m:
             return GateResult(status="unknown", reason="Hybrid with no number of office days", quote=q)
-        days = float(m.group())
+        days = max(float(value) for value in m.groups() if value is not None)
+    home_max = profile.constraints.home_city_hybrid_max_office_days_per_week
+    if arr == "hybrid" and home_max is not None:
+        city = profile.constraints.home_location.split(",")[0].strip()
+        location = facts.eligible_locations.value or ""
+        if city and re.search(rf"\b{re.escape(city)}\b", location, re.IGNORECASE):
+            max_days = home_max
+        elif not location.strip() and max_days < days <= home_max:
+            return GateResult(status="unknown", reason="Office location needed to check the home-city allowance", quote=q)
     if days > max_days:
         return GateResult(status="fail", reason=f"{days:g} office days/week > max {max_days}", quote=q)
     return GateResult(status="pass", reason=f"{days:g} office days/week within max {max_days}", quote=q)
@@ -197,7 +205,13 @@ def priority_tier(match: float, central_dealbreakers: list[str], attainability: 
 
 
 # ---------- no Skip on unknowns alone (D026) ----------
-UNKNOWN_IF_CONFIRMED = 8  # what a "Not evidenced" expectation counts as if it checks out
+LEGACY_UNKNOWN_IF_CONFIRMED = 8
+UNKNOWN_IF_CONFIRMED = 10
+
+
+def expectation_points(rating: float | None) -> int:
+    """Convert a rating to points for the existing 0–10 tier rules."""
+    return 5 if rating is None else int(rating * 10)
 
 
 def is_unknown(evidence: str) -> bool:
@@ -205,17 +219,17 @@ def is_unknown(evidence: str) -> bool:
     return (evidence or "").strip().lower().startswith("not evidenced")
 
 
-def best_case_match(scores: list[int], unknown: list[bool]) -> float:
+def best_case_match(scores: list[int], unknown: list[bool], confirmed: int = UNKNOWN_IF_CONFIRMED) -> float:
     """Job Match if every unknown expectation checks out."""
-    return job_match([UNKNOWN_IF_CONFIRMED if u else s for s, u in zip(scores, unknown)])[1]
+    return job_match([confirmed if u else s for s, u in zip(scores, unknown)])[1]
 
 
 def lift_unknown_skip(implied: str, scores: list[int], unknown: list[bool], central_dealbreakers: list[str],
-                      attainability: int) -> tuple[str, str | None]:
+                      attainability: int, confirmed: int = UNKNOWN_IF_CONFIRMED) -> tuple[str, str | None]:
     """Skip on the evidence, but Explore or better if the unknowns check out -> Explore. Returns (outcome, reason)."""
     if implied != "SKIP" or not any(unknown):
         return implied, None
-    best = best_case_match(scores, unknown)
+    best = best_case_match(scores, unknown, confirmed)
     best_tier, _ = priority_tier(best, central_dealbreakers, attainability)
     if TIER_TO_OUTCOME[best_tier] == "SKIP":
         return implied, None
@@ -227,15 +241,23 @@ def recompute_outcome(ev: dict) -> dict:
     """Re-apply the current outcome rules to a saved evaluation, from its saved scores. No model call.
     The tier is recomputed from Job Match and the caps, then D026, then the hard-constraint gates."""
     a = ev["assessment"]
-    scores = [e["score"] for e in a["expectations"]]
-    unknown = [is_unknown(e.get("evidence", "")) for e in a["expectations"]]
+    expectations = a["expectations"]
+    has_ratings = bool(expectations) and "rating" in expectations[0]
+    if has_ratings:
+        scores = [expectation_points(e["rating"]) for e in expectations]
+        unknown = [e["rating"] is None for e in expectations]
+        confirmed = UNKNOWN_IF_CONFIRMED
+    else:
+        scores = [e["score"] for e in expectations]
+        unknown = [is_unknown(e.get("evidence", "")) for e in expectations]
+        confirmed = LEGACY_UNKNOWN_IF_CONFIRMED
     central = [d["flag"] for d in a.get("dealbreakers", []) if d.get("central")]
     total, match = job_match(scores)
     tier, reasons = priority_tier(match, central, a["attainability"])
-    implied, lifted = lift_unknown_skip(TIER_TO_OUTCOME[tier], scores, unknown, central, a["attainability"])
+    implied, lifted = lift_unknown_skip(TIER_TO_OUTCOME[tier], scores, unknown, central, a["attainability"], confirmed)
     final = nearest_allowed(implied, ev["allowed_outcomes"])
-    return {**ev, "total": total, "job_match": match, "priority": tier,
+    return {**ev, "total": total / 10 if has_ratings else total, "job_match": match, "priority": tier,
             "priority_reasons": reasons + ([lifted] if lifted else []),
             "model_recommendation": implied, "recommendation": final, "overridden": final != implied,
-            "unknown_expectations": sum(unknown), "job_match_if_confirmed": best_case_match(scores, unknown),
+            "unknown_expectations": sum(unknown), "job_match_if_confirmed": best_case_match(scores, unknown, confirmed),
             "lifted_from_skip": bool(lifted)}

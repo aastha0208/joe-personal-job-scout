@@ -20,6 +20,7 @@ class Constraints(BaseModel):
     )
     remote_required: bool = True
     max_office_days_per_week: int = 0
+    home_city_hybrid_max_office_days_per_week: int | None = Field(default=None, ge=0, le=5)
     comp_floor: float | None = None
     comp_currency: str = "CAD"
 
@@ -109,8 +110,8 @@ class Questions(BaseModel):
 
 class ExpectationScore(BaseModel):
     expectation: str
-    score: int = Field(ge=0, le=10)
-    evidence: str = Field(description="Evidence from the posting, or 'Not evidenced; not a positive signal.'")
+    rating: Literal[0, 0.5, 1] | None
+    evidence: str = Field(description="Evidence for the rating, or what is missing if the rating is null.")
 
 
 class Dealbreaker(BaseModel):
@@ -161,7 +162,7 @@ class Evaluation(BaseModel):
     allowed_outcomes: list[Outcome]
     overridden: bool
     # rubric results (computed in code from the scores, D019)
-    total: int
+    total: float
     job_match: float
     priority: Tier
     priority_reasons: list[str]

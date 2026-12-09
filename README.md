@@ -78,7 +78,7 @@ Everything runs in one local web app (`joe serve`):
 | Step | What happens | Who decides |
 |------|--------------|-------------|
 | **Find** | The job finder checks followed companies' job boards (no AI) and keeps roles that match the title and location filters. Or paste a posting into **Add a job**. | Filters |
-| **Evaluate** | AI reads the posting and scores it on the candidate's own rubric (11 expectations, attainability, direction, dealbreakers). **Code** runs the hard checks and turns the scores into a tier and Pursue / Explore / Skip. JOE lists what it couldn't tell; answers are remembered. | AI scores, code decides |
+| **Evaluate** | AI reads the posting and scores it on the candidate's own rubric (11 expectations rated 1, 0.5, 0, or Unknown, plus attainability, direction, and dealbreakers). **Code** runs the hard checks and turns the scores into a tier and Pursue / Explore / Skip. JOE lists what it couldn't tell; answers are remembered. | AI scores, code decides |
 | **Decide** | You confirm or override JOE's call, with a note. Disagreements become eval labels. | **You** |
 | **Tailor** | The starting résumé that covers the most requirements is suggested; AI drafts changes using your tailoring rules. | AI drafts |
 | **Review** | Now and Proposed side by side; accept, edit or reject each change. Code flags invented numbers and anything on your do-not-claim list. | **You** |

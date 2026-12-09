@@ -55,9 +55,11 @@ Code, not the model, runs four checks on the extracted facts. Each returns `pass
 | Check | `pass` | `fail` | `unknown` |
 |---|---|---|---|
 | **Location** | Remote and open to an eligible region; or the location names the candidate's home city or province (e.g. "Based out of Halifax"); or onsite/hybrid near home | Onsite/hybrid elsewhere; remote limited to regions that exclude the candidate; limited to other provinces | No location stated; remote with no regions stated; onsite/hybrid with no office location |
-| **Office days** | Remote; or stated days ≤ the maximum | Stated days (onsite = 5) > the maximum | Arrangement not stated; hybrid with no number |
+| **Office days** | Remote; or stated days ≤ the maximum | Required days (onsite = 5) exceed the applicable maximum | Arrangement not stated; hybrid with no number; office location needed to apply the home-city allowance |
 | **Pay** | Band maximum ≥ floor (USD converted at 1.35) | Band maximum < floor | No band posted; a currency that can't be compared |
 | **Avoided work** | No must-have matches `avoid_requirements` | A **must-have** matches it | (never) |
+
+A profile can set a separate maximum for hybrid roles explicitly located in the home city. Other roles use the general maximum. Use the upper end of a stated range of required office days. `[D045]`
 
 **What the checks allow:**
 
@@ -73,15 +75,15 @@ If the scoring (§7) implies an outcome the checks don't allow, it steps toward 
 
 The model scores the role against the user's rubric; **code** turns the scores into the verdict.
 
-**What the model returns:** a score 1–10 for each of 11 expectations (meaningful mission; building and creating; strategic influence plus hands-on execution; AI and technology innovation; visible customer and business impact; cross-functional collaboration; real ownership and authority; healthy leadership and culture; career growth and positioning; remote flexibility and sustainability; learning velocity), each with evidence. Also: attainability (1–10), feasibility, technical depth and fit, career direction, archetype match, direction alignment, dealbreakers (central or minor), red flags, requirements, questions (§8), one biggest reason and one biggest risk.
+**What the model returns:** a rating for each of 11 expectations (meaningful mission; building and creating; strategic influence plus hands-on execution; AI and technology innovation; visible customer and business impact; cross-functional collaboration; real ownership and authority; healthy leadership and culture; career growth and positioning; remote flexibility and sustainability; learning velocity), each with evidence. Also: attainability (1–10), feasibility, technical depth and fit, career direction, archetype match, direction alignment, dealbreakers (central or minor), red flags, requirements, questions (§8), one biggest reason and one biggest risk.
 
 **Requirements** `[D003]`: each is **MET** (cite a fact ID), **MISS** (the profile shows she doesn't have it), or **UNKNOWN** (the posting is ambiguous, or the profile is silent on something she could answer). Silence is never a MISS. Coverage = MET / must-haves.
 
-**Unknown expectations:** an expectation the posting gives no evidence on scores **5/10, "Not evidenced"** (the rubric's rule). Missing ones are filled in the same way.
+**Expectation ratings:** 1 for fully meets, 0.5 for partly meets, 0 for falls short, and Unknown when evidence is missing or insufficient. Omitted expectations are Unknown. The model explains what supports each rating or what information is missing.
 
 **Code computes:**
 
-1. **Job Match** = average of the 11 scores (Total = their sum, out of 110).
+1. **Job Match** = the average of the 11 ratings scaled to 10. For this calculation, Unknown contributes a provisional 0.5. The total is out of 11. Saved assessments using the original 0–10 scores retain their scale and rules.
 2. **Tier** from Job Match:
 
    | Job Match | Tier | Outcome |
@@ -93,7 +95,7 @@ The model scores the role against the user's rubric; **code** turns the scores i
    | below 5.5 | Do not prioritize | Skip |
 
 3. **Caps:** a **central dealbreaker** caps the tier at Low priority (Skip). **Attainability ≤ 4** caps it at Selective stretch (Explore).
-4. **No Skip on unknowns alone** `[D026]`: code also computes a **best case**, with every "Not evidenced" expectation at **8** instead of 5 and the same caps applied. If the evidence says Skip but the best case reaches Selective stretch or better, the outcome becomes **Explore**, and the page explains: "On what's known so far this would be a Skip (Job Match 4.9/10), but N of the 11 things you care about are unknown. If they check out it goes up to X/10…".
+4. **No Skip on unknowns alone** `[D026]`: code also computes a **best case**, with every Unknown expectation at **1** instead of the provisional 0.5 and the same caps applied. If the evidence says Skip but the best case reaches Selective stretch or better, the outcome becomes **Explore**, and the page explains: "On what's known so far this would be a Skip (Job Match 4.9/10), but N of the 11 things you care about are unknown. If they check out it goes up to X/10…".
 5. **Hard checks** (§6) then limit the outcome.
 
 A job stays Skip when the known facts say so: a failed location or office-days check, a central dealbreaker, or a best case that is still below 6.5.

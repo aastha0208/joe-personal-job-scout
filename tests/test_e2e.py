@@ -263,14 +263,14 @@ def test_job_page_leads_with_short_verdict(tmp_path):
     details = page.index("Show full assessment")
     for short in (">Pursue</span>", "<b>Why:</b>", "<b>Risk:</b>"):
         assert page.index(short) < details
-    for detail in ("Job Match", "Expectation scores", "Final verdict", "Hard constraints and requirements"):
+    for detail in ("Job Match", "Expectation ratings", "Final verdict", "Hard constraints and requirements"):
         assert page.index(detail) > details
     inbox = c.get("/").get_data(as_text=True)
     assert "<b>Why:</b>" in inbox and "Job Match" not in inbox
     assert "status:" not in page
 
 
-EXPLORE_ASSESS = make_assess(scores=(7,) * 11, questions={
+EXPLORE_ASSESS = make_assess(scores=(1,) * 5 + (0.5,) * 6, questions={
     "candidate_side": ["Have you owned pricing inputs for an AI product?", "Would you relocate to Toronto?"],
     "role_side": ["Is the team hiring a separate ML evaluation lead?"]})
 
@@ -325,7 +325,7 @@ def test_saved_answers_replace_and_feed_tailoring(tmp_path):
 def test_answer_boxes_on_every_outcome(tmp_path):
     """D024: a Pursue or Skip with open questions gets answer boxes too, shown once, up top."""
     qs = {"candidate_side": ["Have you led a team of 10+?"], "role_side": ["Is the budget approved?"]}
-    for scores, label in (((9,) * 11, "Pursue"), ((4,) * 11, "Skip")):
+    for scores, label in (((1,) * 11, "Pursue"), ((0,) * 11, "Skip")):
         sub = tmp_path / label
         sub.mkdir()
         c, _ = make_app(sub, assess=make_assess(scores=scores, questions=qs))
@@ -360,11 +360,13 @@ def test_company_answers_saved_with_job_and_given_to_joe(tmp_path):
 
 
 def test_page_explains_lift_from_skip(tmp_path):
-    from tests.test_pipeline import TROLLEY_LIKE, _mixed
-    c, _ = make_app(tmp_path, assess=_mixed(TROLLEY_LIKE, {2, 6, 7, 9}))
+    from tests.test_pipeline import MIXED_RATINGS, _mixed
+    c, _ = make_app(tmp_path, assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}))
     page = c.post("/add", data={"posting": POSTING}, follow_redirects=True).get_data(as_text=True)
-    assert ">Explore</span>" in page and "On what's known so far this would be a Skip (Job Match 5.8/10)" in page
-    assert "4 of the 11 things you care about are unknown" in page and "up to 6.9/10" in page
+    assert ">Explore</span>" in page and "On what's known so far this would be a Skip (Job Match 5.0/10)" in page
+    assert all(label in page for label in ("Fully meets", "Partly meets", "Falls short", ">Unknown</b>"))
+    assert "<b>5.5</b>/11" in page
+    assert "4 of the 11 things you care about are unknown" in page and "up to 6.8/10" in page
 
 
 def _app_with_finder(tmp_path):
@@ -601,7 +603,7 @@ def test_questions_asked_once():
 def test_prompt_asks_once_and_no_judgement_calls():
     from joe import prompts
     text = prompts.assess_system()
-    assert prompts.PROMPT_VERSION == "v2.1" and "asked once" in text and "Never ask the candidate to judge fit" in text
+    assert prompts.PROMPT_VERSION == "v2.2" and "asked once" in text and "Never ask the candidate to judge fit" in text
 
 
 def test_review_shows_now_and_proposed_side_by_side(tmp_path):

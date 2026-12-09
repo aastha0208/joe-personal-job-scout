@@ -33,11 +33,13 @@
   {% if j['posting'] %}<form method="post" action="{{ url_for('evaluate_job', key=j['key']) }}" data-busy="Evaluating with JOE. This usually takes 30–90 seconds.">{{ csrf_field }}
     <button class="{% if ev %}secondary{% endif %}">{{ 'Re-evaluate' if ev else 'Evaluate with JOE' }}</button></form>{% endif %}</div>
   {% if ev %}{% set a = ev.assessment %}
+    {% set has_ratings = a and a.expectations and 'rating' in a.expectations[0] %}
+    {% set total_points = 11 if has_ratings else 110 %}
     {# Short verdict first; the full assessment is one click away (D022). #}
     <div class="row" style="margin-top:10px"><span class="badge {{ ev.recommendation }}" style="font-size:14px">{{ ev.recommendation|outcome }}</span></div>
     <p style="margin:10px 0 0"><b>Why:</b> {{ ev.biggest_reason }}<br><b>Risk:</b> {{ ev.biggest_risk }}</p>
     {% if ev.overridden %}<p class="muted" style="margin:6px 0 0">Your hard constraints only allow {{ ev.allowed_outcomes|map('outcome')|join(' / ') }}, so JOE's {{ ev.model_recommendation|outcome }} became {{ ev.recommendation|outcome }}.</p>{% endif %}
-    {% if ev.lifted_from_skip %}<p style="margin:8px 0 0">On what's known so far this would be a Skip (Job Match {{ ev.job_match }}/10), but {{ ev.unknown_expectations }} of the 11 things you care about are unknown. If they check out it goes up to {{ ev.job_match_if_confirmed }}/10, so JOE says Explore. Your answers below will settle it.</p>{% endif %}
+    {% if ev.lifted_from_skip and not ev.overridden %}<p style="margin:8px 0 0">On what's known so far this would be a Skip (Job Match {{ ev.job_match }}/10), but {{ ev.unknown_expectations }} of the 11 things you care about are unknown. If they check out it goes up to {{ ev.job_match_if_confirmed }}/10, so JOE says Explore. Your answers below will settle it.</p>{% endif %}
     {% set qs = ev.questions.candidate_side + ev.questions.role_side %}
     {% if qs %}{# D024: on every outcome. Every question gets an answer box (D023 about you, D025 about the role). #}
       <form method="post" action="{{ url_for('answer_questions', key=j['key']) }}" class="answers" style="margin-top:12px"
@@ -65,7 +67,7 @@
     <details style="margin-top:12px"><summary class="muted">Show full assessment</summary>
     <div class="row" style="margin-top:10px">
       <b>{{ ev.priority }}</b>
-      <span class="muted">Job Match {{ ev.job_match }}/10 · {{ ev.total }}/110 · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
+      <span class="muted">Job Match {{ ev.job_match }}/10 · {{ ev.total }}/{{ total_points }} · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
     </div>
     <div class="muted" style="margin-top:4px">{{ ev.priority_reasons|join(' · ') }}</div>
 
@@ -75,10 +77,16 @@
     <p style="margin:0">{{ a.owns }}</p>
     <p class="muted" style="margin:4px 0 0">Technical depth: <b>{{ a.technical_depth }}</b> · fit: <b>{{ a.technical_depth_fit }}</b></p>
 
-    <h3 style="margin:14px 0 4px;font-size:15px">Expectation scores</h3>
-    <table><tr><th>Expectation</th><th>Score</th><th>Evidence or limitation</th></tr>
-    {% for e in a.expectations %}<tr><td>{{ e.expectation }}</td><td><b>{{ e.score }}</b>/10</td><td>{{ e.evidence }}</td></tr>{% endfor %}
-    <tr><td><b>Total</b></td><td><b>{{ ev.total }}</b>/110</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr></table>
+    <h3 style="margin:14px 0 4px;font-size:15px">Expectation ratings</h3>
+    <table><tr><th>Expectation</th><th>Rating</th><th>Evidence or limitation</th></tr>
+    {% set rating_labels = {1: '1 · Fully meets', 0.5: '0.5 · Partly meets', 0: '0 · Falls short', none: 'Unknown'} %}
+    {% for e in a.expectations %}
+    <tr><td>{{ e.expectation }}</td>
+      <td><b>{{ rating_labels[e.rating] if 'rating' in e else e.score ~ '/10' }}</b></td>
+      <td>{{ e.evidence }}</td></tr>
+    {% endfor %}
+    {% if has_ratings and ev.unknown_expectations %}<tr><td colspan="3">Unknown ratings provisionally count as 0.5 toward the total.</td></tr>{% endif %}
+    <tr><td><b>Total</b></td><td><b>{{ ev.total }}</b>/{{ total_points }}</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr></table>
 
     {% if a.dealbreakers or a.red_flags or a.recruiter_questions %}
     <h3 style="margin:14px 0 4px;font-size:15px">Red flags and due diligence</h3>

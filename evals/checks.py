@@ -69,14 +69,14 @@ def ac6_explore_has_questions(ev: Evaluation, posting: str, profile: Profile):
 
 
 def high_scores_have_evidence(ev: Evaluation, posting: str, profile: Profile):
-    """The rubric's rule: no high scores without evidence; 'not evidenced' means 5/10."""
+    """Known ratings need evidence. Unknown ratings need a note."""
     bad = []
     for e in ev.assessment.expectations:
-        thin = len(e.evidence.strip()) < 15 or e.evidence.lower().startswith("not evidenced")
-        if e.score >= 8 and thin:
-            bad.append(f"{e.expectation} {e.score}/10 with no evidence")
-        elif e.evidence.lower().startswith("not evidenced") and e.score != 5:
-            bad.append(f"{e.expectation} marked not evidenced but scored {e.score}")
+        evidence = e.evidence.strip()
+        if e.rating is not None and (len(evidence) < 15 or evidence.lower().startswith("not evidenced")):
+            bad.append(f"{e.expectation} rated {e.rating} with no evidence")
+        elif e.rating is None and not evidence:
+            bad.append(f"{e.expectation} marked Unknown without an explanation")
     return not bad, "; ".join(bad[:3])
 
 

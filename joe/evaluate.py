@@ -9,20 +9,20 @@ import yaml
 from . import prompts
 from .llm import LLM
 from .models import EXPECTATIONS, Assessment, Evaluation, ExpectationScore, PostingFacts, Profile, Questions, Scores
-from .rules import (TIER_TO_OUTCOME, allowed_outcomes, best_case_match, is_unknown, job_match, lift_unknown_skip,
+from .rules import (TIER_TO_OUTCOME, allowed_outcomes, best_case_match, expectation_points, job_match, lift_unknown_skip,
                     nearest_allowed, priority_tier, run_gates)
 
 NOT_EVIDENCED = "Not evidenced; not a positive signal."
 
 
 def normalise_expectations(given: list[ExpectationScore]) -> list[ExpectationScore]:
-    """Exactly the 11 expectations, in order. Missing ones count as 5/10, not evidenced (the rubric's rule)."""
+    """Keep the 11 rubric expectations in order and mark omissions Unknown."""
     by_name = {e.expectation.strip().lower(): e for e in given}
     out = []
-    for i, name in enumerate(EXPECTATIONS):
-        e = by_name.get(name.lower()) or (given[i] if i < len(given) and not by_name else None)
-        out.append(ExpectationScore(expectation=name, score=e.score, evidence=e.evidence) if e
-                   else ExpectationScore(expectation=name, score=5, evidence=NOT_EVIDENCED))
+    for name in EXPECTATIONS:
+        e = by_name.get(name.lower())
+        out.append(ExpectationScore(expectation=name, rating=e.rating, evidence=e.evidence) if e
+                   else ExpectationScore(expectation=name, rating=None, evidence=NOT_EVIDENCED))
     return out
 
 
@@ -91,13 +91,13 @@ def evaluate(posting: str, profile: Profile, llm: LLM, use_gates: bool = True, c
     a = llm.structured(prompts.assess_system(), user, Assessment, "assessment")
     a.expectations = normalise_expectations(a.expectations)
 
-    total, match = job_match([e.score for e in a.expectations])
+    scores = [expectation_points(e.rating) for e in a.expectations]
+    total, match = job_match(scores)
     central = [d.flag for d in a.dealbreakers if d.central]
     tier, reasons = priority_tier(match, central, a.attainability)
     implied = TIER_TO_OUTCOME[tier]
     # D026: a Skip that rests on unknowns becomes Explore when the best case would be Explore or better.
-    scores = [e.score for e in a.expectations]
-    unknown = [is_unknown(e.evidence) for e in a.expectations]
+    unknown = [e.rating is None for e in a.expectations]
     implied, lifted = lift_unknown_skip(implied, scores, unknown, central, a.attainability)
     if lifted:
         reasons = reasons + [lifted]
@@ -110,7 +110,7 @@ def evaluate(posting: str, profile: Profile, llm: LLM, use_gates: bool = True, c
         model_recommendation=implied,
         allowed_outcomes=allowed,
         overridden=final != implied,
-        total=total,
+        total=total / 10,
         job_match=match,
         priority=tier,
         priority_reasons=reasons,
