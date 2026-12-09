@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 
 from .sources import Job
@@ -37,6 +38,7 @@ EXTRA_COLUMNS = {
     "export_dir": "TEXT", "applied_at": "TEXT",
     "role_answers": "TEXT",  # D025: what the owner found out from the company, {question: answer}
     "dismissed_at": "TEXT",  # D027: hidden by the owner; kept so the finder doesn't bring it back
+    "posting_activity_at": "TEXT",  # D043: first saved or last changed by the finder
 }
 STATUSES = ("new", "evaluated", "pursuing", "skipped", "tailored", "approved", "applied")
 
@@ -70,22 +72,25 @@ class Store:
         self.db.commit()
 
     def upsert(self, job: Job, passed: bool, reason: str) -> str:
-        """Returns 'new', 'changed' or 'seen'."""
+        """Track a posting, inserting only matches. Returns 'new', 'changed', 'seen' or 'filtered'."""
         now = time.strftime("%Y-%m-%d %H:%M")
         row = self.db.execute("SELECT content_hash FROM jobs WHERE key=?", (job.key,)).fetchone()
         if row is None:
+            if not passed:
+                return "filtered"
             self.db.execute(
                 "INSERT INTO jobs (key,company,source,title,url,location,content_hash,first_seen,last_seen,"
-                "prefilter_pass,prefilter_reason,posting,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'new')",
+                "prefilter_pass,prefilter_reason,posting,posting_activity_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'new')",
                 (job.key, job.company, job.source, job.title, job.url, job.location, job.content_hash, now, now,
-                 int(passed), reason, job.as_posting() if job.description else None))
+                 int(passed), reason, job.as_posting() if job.description else None, datetime.now().isoformat(" ")))
             status = "new"
         elif row["content_hash"] != job.content_hash:
             self.db.execute(
                 "UPDATE jobs SET title=?,location=?,content_hash=?,last_seen=?,closed_at=NULL,prefilter_pass=?,"
-                "prefilter_reason=?,recommendation=NULL,evaluation=NULL,posting=COALESCE(?,posting) WHERE key=?",
+                "prefilter_reason=?,recommendation=NULL,evaluation=NULL,posting=COALESCE(?,posting),"
+                "posting_activity_at=? WHERE key=?",
                 (job.title, job.location, job.content_hash, now, int(passed), reason,
-                 job.as_posting() if job.description else None, job.key))
+                 job.as_posting() if job.description else None, datetime.now().isoformat(" "), job.key))
             status = "changed"
         else:
             self.db.execute("UPDATE jobs SET last_seen=?, closed_at=NULL, posting=COALESCE(posting, ?) WHERE key=?",
@@ -163,8 +168,10 @@ class Store:
         now = time.strftime("%Y-%m-%d %H:%M")
         self.db.execute(
             "INSERT OR IGNORE INTO jobs (key,company,source,title,url,location,content_hash,first_seen,last_seen,"
-            "prefilter_pass,prefilter_reason,posting,status) VALUES (?,?,?,?,?,?,?,?,?,1,'added by hand',?,'new')",
-            (key, company, "manual", title, url, location, key[7:], now, now, posting.strip()))
+            "prefilter_pass,prefilter_reason,posting,posting_activity_at,status) "
+            "VALUES (?,?,?,?,?,?,?,?,?,1,'added by hand',?,?,'new')",
+            (key, company, "manual", title, url, location, key[7:], now, now, posting.strip(),
+             datetime.now().isoformat(" ")))
         self.db.commit()
         return key
 
@@ -218,8 +225,10 @@ class Store:
         if place:
             q += f" AND {PLACE_SQL}=?"
             args.append(place)
-        q += (" ORDER BY CASE recommendation WHEN 'APPLY' THEN 0 WHEN 'EXPLORE' THEN 1 WHEN 'SKIP' THEN 3 ELSE 2 END,"
-              " first_seen DESC")
+            q += (" ORDER BY CASE recommendation WHEN 'APPLY' THEN 0 WHEN 'EXPLORE' THEN 1 WHEN 'SKIP' THEN 3 ELSE 2 END,"
+                  " first_seen DESC")
+        else:
+            q += " ORDER BY COALESCE(posting_activity_at, first_seen) DESC, rowid DESC"
         return self.db.execute(q, args).fetchall()
 
     def counts(self) -> dict[str, int]:
@@ -359,7 +368,7 @@ class Store:
         self.db.commit()
 
     # ---- full job details already fetched (Workday, SmartRecruiters), so re-runs skip those calls (D021) ----
-    def detail_cache(self, max_age_days: float = 7) -> "DetailCache":
+    def detail_cache(self, max_age_days: float = 30) -> "DetailCache":
         return DetailCache(self, max_age_days)
 
     def get(self, key: str) -> sqlite3.Row | None:
@@ -367,9 +376,9 @@ class Store:
 
 
 class DetailCache:
-    """A job's detail response, reused while its list entry looks the same and it's under a week old."""
+    """Reuse a job's detail response while its listing stamp matches and the cache is fresh."""
 
-    def __init__(self, store: Store, max_age_days: float = 7):
+    def __init__(self, store: Store, max_age_days: float = 30):
         self.db, self.max_age = store.db, max_age_days * 86400
         self.hits = self.misses = 0
 

@@ -131,6 +131,27 @@ def test_store_new_seen_changed_closed(tmp_path):
     assert s.record_decision(j.key, "apply", "great fit") and s.get(j.key)["my_decision"] == "APPLY"
 
 
+def test_all_inbox_promotes_new_and_changed_but_not_unchanged_jobs(tmp_path):
+    store = Store(tmp_path / "j.sqlite")
+    older = Job("greenhouse", "Acme", "1", "PM", "u", "Canada", description="v1")
+    newer = Job("greenhouse", "Acme", "2", "PM", "u", "Canada", description="v1")
+    store.upsert(older, True, "ok")
+    store.save_eval(older.key, "APPLY", {})
+    store.db.execute(
+        "UPDATE jobs SET first_seen='2000-01-01 00:00', posting_activity_at=NULL WHERE key=?", (older.key,)
+    )
+    store.upsert(newer, True, "ok")
+    store.upsert(older, True, "ok")
+    assert [row["key"] for row in store.inbox()] == [newer.key, older.key]
+
+    store.db.execute(
+        "UPDATE jobs SET posting_activity_at='2001-01-01 00:00' WHERE key=?", (newer.key,)
+    )
+    older.description = "v2"
+    store.upsert(older, True, "ok")
+    assert [row["key"] for row in store.inbox()] == [older.key, newer.key]
+
+
 from tests.test_pipeline import ASSESS  # noqa: E402
 FACTS = {"title": "Senior PM", "work_arrangement": {"value": "remote", "quote": "Remote - Canada"},
          "eligible_locations": {"value": "Canada", "quote": "Remote - Canada"}}
@@ -147,6 +168,7 @@ def test_pipeline_end_to_end(tmp_path):
     r1 = run(cfg, store, profile, llm, fetch=fetch, log=lambda *_: None)
     assert r1.fetched == 3 and r1.passed == 1  # marketing + US-only filtered out
     assert len(r1.new) == 1 and len(r1.evaluated) == 1 and "Broken" in r1.errors
+    assert store.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
     row = store.get(r1.new[0])
     assert row["recommendation"] == "APPLY"
     assert "evaluation roadmap" in json.loads(row["evaluation"])["_posting"]
@@ -271,7 +293,7 @@ def test_fill_names_only_replaces_placeholders(tmp_path):
 
 
 def test_detail_calls_are_reused_on_rerun(tmp_path):
-    """D021: a re-run doesn't fetch a job's full description again unless its listing changed or it's a week old."""
+    """Reuse job details under 30 days old while the listing fields match."""
     from joe.finder.sources import smartrecruiters
     store = Store(tmp_path / "j.sqlite")
     listing = {"content": [{"id": "7", "name": "Senior Product Manager", "releasedDate": "2026-11-20",
@@ -293,7 +315,12 @@ def test_detail_calls_are_reused_on_rerun(tmp_path):
     smartrecruiters("acme", "Acme", f, cache=store.detail_cache())
     assert len(detail_calls) == 2
 
-    smartrecruiters("acme", "Acme", f, cache=store.detail_cache(max_age_days=0))  # too old: fetch again
+    store.db.execute("UPDATE details SET fetched_at = fetched_at - ?", (29 * 86400,))
+    smartrecruiters("acme", "Acme", f, cache=store.detail_cache())
+    assert len(detail_calls) == 2
+
+    store.db.execute("UPDATE details SET fetched_at = fetched_at - ?", (86400,))
+    smartrecruiters("acme", "Acme", f, cache=store.detail_cache())
     assert len(detail_calls) == 3
 
 
@@ -390,6 +417,23 @@ def test_location_rules_for_a_nova_scotia_candidate():
         assert not ok and reason in why, (loc, why)
     # without a home province, Canadian locations keep the old lenient behaviour
     assert prefilter(J("Senior Product Manager", "Toronto, Ontario, Canada"), CFG)[0]
+
+
+def test_remote_naming_another_place_and_canadian_cities_d040():
+    keep = ["Remote", "Remote, Global", "Remote - Anywhere", "Remote (EST time zone)", "Fully remote",
+            "Canada (Remote)", "Toronto; Canada; United States", "Toronto; Vancouver; Remote - Canada; Remote - USA",
+            "North America", "Halifax"]
+    drop = {"Spain (Remote)": "only in Spain", "Sweden (Remote)": "only in Sweden", "Remote U.S.": "only in U.S",
+            "Remote - Brazil": "only in Brazil", "Toronto, Canada": "only ON", "Toronto": "only ON",
+            "Toronto; Ottawa": "only ON", "Montréal, Canada": "only QC", "Calgary; Vancouver": "AB, BC"}
+    for loc in keep:
+        ok, why = prefilter(J("Senior Product Manager", loc, "remote"), HOME)
+        assert ok, (loc, why)
+    for loc, reason in drop.items():
+        ok, why = prefilter(J("Senior Product Manager", loc, "remote"), HOME)
+        assert not ok and reason in why, (loc, why)
+    # a city abroad that shares a Canadian city's name isn't read as Canadian
+    assert "ON" not in prefilter(J("Senior Product Manager", "London (Remote)", "remote"), HOME)[1]
 
 
 def test_refilter_applies_new_settings_but_keeps_your_work(tmp_path):

@@ -63,6 +63,10 @@ You need Python 3.11+ and an [Anthropic API key](https://console.anthropic.com/)
    python -m joe find
    ```
 
+   **Optional Gmail alerts.** If you use Gmail for LinkedIn job alerts, follow the [Gmail setup guide](docs/gmail-setup.md). If the finder reports that Gmail sign-in is missing or expired, run `python -m joe gmail-login` and then rerun the finder. For company boards only, set `alerts.enabled` to `false` in `data/private/finder.yaml`.
+
+   **Why some alerts need a job description.** JOE uses LinkedIn alerts to discover roles and fetches full descriptions from supported employer boards. If it can't retrieve a description there, open the posting and paste the description into JOE. LinkedIn restricts automated copying from its site. [LinkedIn’s policy on automated activity](https://www.linkedin.com/help/linkedin/answer/a1341543)
+
 No API key yet? `pytest -q` runs the whole test suite offline.
 
 Tip: `python -m joe …` and `joe …` do the same thing; use the first if your system blocks the `joe` launcher.

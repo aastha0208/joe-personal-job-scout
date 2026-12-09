@@ -155,8 +155,9 @@ def run_alerts(cfg: FinderConfig, store: Store, res: RunResult, fetch: Fetch,
         res.alert_jobs += len(found)
         for a in found:
             alert_job = a.to_job()
-            if not prefilter(alert_job, cfg.filters)[0]:
-                store.upsert(alert_job, False, prefilter(alert_job, cfg.filters)[1])
+            ok, why = prefilter(alert_job, cfg.filters)
+            if not ok:
+                store.upsert(alert_job, ok, why)
                 continue
             board = _resolve_board(a.company, cfg, store, fetch)
             match = None
@@ -200,15 +201,7 @@ def run(cfg: FinderConfig, store: Store, profile: Profile | None, llm: LLM | Non
         n_pass = 0
         for j in jobs:
             keys.add(j.key)
-            ok, why = prefilter(j, cfg.filters)
-            n_pass += ok
-            status = store.upsert(j, ok, why)
-            if ok:
-                res.jobs[j.key] = j
-                if status == "new":
-                    res.new.append(j.key)
-                elif status == "changed":
-                    res.changed.append(j.key)
+            n_pass += _track(j, store, cfg, res)
         res.passed += n_pass
         if not jobs:
             res.errors[c.name] = (f"returned 0 open roles from {c.ats} '{c.slug}'. If the company is hiring, "

@@ -47,6 +47,43 @@ def test_structured_outputs_for_every_schema():
         assert '"minimum"' not in sch and '"maxItems"' not in sch  # unsupported constraints moved out by the SDK
 
 
+def test_answer_split_across_text_blocks_is_joined():
+    """Regression (Caseware tailoring): the API returned the JSON in more than one text block. The SDK's
+    parse() validated each block on its own, so the first half failed with 'EOF while parsing a string'."""
+    from joe.tailor import Tailoring
+
+    whole = json.dumps({"title_used": "Technical Product Manager", "changes": [
+        {"section": "bullet", "location": "Acme — bullet 1", "original": "Old", "proposed": "Data-driven decisions from usage",
+         "why": "posting line 3"}], "coverage": [], "questions": []})
+    cut = whole.index("riven decisions from us") + len("riven decisions from us")
+
+    def handler(req):
+        return httpx.Response(200, json={
+            "id": "m1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+            "content": [{"type": "text", "text": whole[:cut]}, {"type": "text", "text": whole[cut:]}],
+            "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    out = _llm(handler).structured("sys", "user", Tailoring, "resume_tailoring")
+    assert out.changes[0].proposed == "Data-driven decisions from usage"
+
+
+@pytest.mark.parametrize("stop, says", [("refusal", "declined to finish"), ("max_tokens", "too long"),
+                                        ("model_context_window_exceeded", "stopped early")])
+def test_cut_off_answer_gives_a_clear_error(stop, says):
+    """Regression: a tailoring reply cut off mid-string surfaced as a raw pydantic 'EOF while parsing' error,
+    because the SDK validated the JSON before the stop reason was checked."""
+    from joe.tailor import Tailoring
+
+    def handler(req):
+        return httpx.Response(200, json={
+            "id": "m1", "type": "message", "role": "assistant", "model": "claude-sonnet-5-5",
+            "content": [{"type": "text", "text": '{"title_used":"Technical Product Manager","changes":[{"after":"dri'}],
+            "stop_reason": stop, "stop_sequence": None, "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    with pytest.raises(RuntimeError, match=says):
+        _llm(handler).structured("sys", "user", Tailoring, "resume_tailoring")
+
+
 @pytest.mark.parametrize("key", ["sk-ant-api03-" + "a" * 90, "sk-ant-usr-" + "b" * 400])
 def test_key_and_workspace_headers(key, monkeypatch):
     from joe import secrets
@@ -80,9 +117,9 @@ def test_cache_saves_non_ascii_answers(tmp_path, monkeypatch):
     calls = []
 
     class FakeMessages:
-        def parse(self, **kw):
+        def create(self, **kw):
             calls.append(kw)
-            return types.SimpleNamespace(stop_reason="end_turn", parsed_output=Answer(text="Delivery → AI quality “fit” — ok"))
+            return _fake_reply('{"text": "Delivery → AI quality “fit” — ok"}')
 
     monkeypatch.setattr(llm_mod, "CACHE_DIR", tmp_path)
     llm = object.__new__(llm_mod.AnthropicLLM)
@@ -108,15 +145,21 @@ def test_text_files_always_name_their_encoding():
     assert bad == []
 
 
+def _fake_reply(text):
+    import types
+
+    return types.SimpleNamespace(stop_reason="end_turn", content=[types.SimpleNamespace(type="text", text=text)])
+
+
 def _fake_llm(tmp_path, monkeypatch, calls):
     import types
 
     import joe.llm as llm_mod
 
     class FakeMessages:
-        def parse(self, **kw):
+        def create(self, **kw):
             calls.append(kw)
-            return types.SimpleNamespace(stop_reason="end_turn", parsed_output=kw["output_format"](text="ok →"))
+            return _fake_reply('{"text": "ok →"}')
 
     monkeypatch.setattr(llm_mod, "CACHE_DIR", tmp_path)
     llm = object.__new__(llm_mod.AnthropicLLM)

@@ -22,7 +22,7 @@ How JOE is put together: components, where AI is used, what it costs, where data
 
 ## AI steps
 
-All calls use the Anthropic Messages API with structured outputs (`messages.parse`); the answer must match a fixed schema. Model: **`claude-sonnet-5-5`** for every step ($2 / $10 per million input / output tokens). Override for a whole session with the `JOE_MODEL` environment variable; evals take `--model`.
+All calls use the Anthropic Messages API with structured outputs (`output_config` json_schema); the answer must match a fixed schema, and JOE checks the stop reason before reading it, so a cut-off answer shows a clear error instead of a JSON one. Model: **`claude-sonnet-5-5`** for every step ($2 / $10 per million input / output tokens). Override for a whole session with the `JOE_MODEL` environment variable; evals take `--model`.
 
 | # | Step | Triggered by | Sent to the model | Returned | Then code | Cost |
 |---|---|---|---|---|---|---|

@@ -28,7 +28,7 @@ filters:
     - 'associate product'
     - 'product (marketing|designer|design|security|communications)'
   location_allow: ['canada', 'anywhere', ',\s*(ON|BC|QC|AB|NS|NB|MB|SK|NL|PE)\b']   # always keep
-  allow_remote: true                                # plain "Remote" passes unless a blocked region is named
+  allow_remote: true                                # "Remote" passes only if it names no place, or an allowed one (D040)
   location_block: ['\b(us|usa|united states)\b', '\b(uk|emea|apac)\b',
                    '\b(DC|NYC|SF|Bay Area|Seattle|New York|San Francisco|Chicago|Austin|Boston|Denver|Bellevue|Washington)\b']
   keep_blank_location: true

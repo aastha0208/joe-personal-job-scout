@@ -237,7 +237,7 @@ def smartrecruiters(slug: str, company: str, fetch: Fetch = http_fetch, max_jobs
             loc_text = loc.get("fullLocation") or ", ".join(x for x in (loc.get("city"), loc.get("region"), loc.get("country")) if x)
             stamp = "|".join(str(x) for x in (p.get("name", ""), loc_text, p.get("releasedDate", ""), p.get("refNumber", "")))
             detail = cache.get(f"{base}/{p['id']}", stamp) if cache else None
-            if detail is None:  # not fetched before, changed, or older than a week (D021)
+            if detail is None:  # new, changed, or expired detail cache
                 detail = fetch(f"{base}/{p['id']}", None) or {}
                 if cache:
                     cache.put(f"{base}/{p['id']}", stamp, detail)

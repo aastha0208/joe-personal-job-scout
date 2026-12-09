@@ -27,7 +27,7 @@ python -m joe refilter      # re-apply the finder filters to stored jobs after c
 
 Use `python -m joe …`, not the `joe` command: Windows Smart App Control on the owner's PC blocks the unsigned `joe.exe` launcher that pip creates. Don't suggest turning Smart App Control off.
 
-Model calls use the Anthropic SDK with structured outputs (`client.messages.parse(output_format=...)`), not forced tool use. No `temperature` argument. Tests use `ScriptedLLM`; never call the real API in tests.
+Model calls use the Anthropic SDK with structured outputs (`client.messages.create(output_config={"format": json_schema})`, schema via `anthropic.transform_schema`), not forced tool use. Check `stop_reason` before validating the reply, so a cut-off answer gives a clear error. No `temperature` argument. Tests use `ScriptedLLM`; never call the real API in tests.
 
 ## Rules (non-negotiable)
 
