@@ -1,6 +1,6 @@
 """Prompts. Versioned so eval reports can say which prompt produced which numbers."""
 
-PROMPT_VERSION = "v2.2"  # D044: three expectation ratings plus Unknown
+PROMPT_VERSION = "v2.3"  # D046: full posting as rubric evidence
 
 from pathlib import Path
 
@@ -33,7 +33,7 @@ Flag dealbreakers such as responsibility without authority, superficial AI, seve
 or engineering implementation being central to a PM role."""
 
 TOOL_RULES = """# How to fill the output for this tool
-- `expectations`: exactly 11 entries, in the order of the rubric, each with a short evidence note. Use these ratings even if the rubric describes a different scoring scale:
+- `expectations`: exactly 11 entries, in the order of the rubric, each with a short evidence note. Check the full <posting> and any <confirmed_with_company> answers for evidence for each expectation, including responsibilities, decision rights, and what the role will build. A detail can support a rating even if it is absent from <posting_facts>. Use these ratings even if the rubric describes a different scoring scale:
   - 1: concrete evidence shows the role fully meets the expectation.
   - 0.5: evidence shows the role meets part of the expectation. Explain where the fit is partial and where it doesn't meet the requirement. Clarify if something is not clear.
   - 0: concrete evidence shows the role falls short. Don't assume anything, and don't infer from silence. Explain what is missing or insufficient.
@@ -92,9 +92,10 @@ def extract_user(posting: str, company_answers: str = "") -> str:
 
 
 def assess_user(profile_yaml: str, facts_json: str, gates_json: str, allowed: list[str], do_not_claim: list[str],
-                company_answers: str = "") -> str:
+                *, posting: str, company_answers: str = "") -> str:
     return (
         f"<profile>\n{profile_yaml}\n</profile>\n\n"
+        f"<posting>\n{posting}\n</posting>\n\n"
         f"<posting_facts>\n{facts_json}\n</posting_facts>\n\n"
         f"<gates>\n{gates_json}\n</gates>\n\n"
         f"HARD-CONSTRAINT RESULT (allowed outcomes): {allowed}\n"

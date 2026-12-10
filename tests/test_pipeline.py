@@ -69,6 +69,20 @@ def run(assess=ASSESS, facts=FACTS, **kw):
     return evaluate(POSTING, PROFILE, llm, **kw)
 
 
+def test_assessment_receives_role_evidence_outside_extracted_facts():
+    ownership = "You will own the zero-to-one launch of a new product."
+    posting = f"{POSTING}\n\n{ownership}"
+    llm = ScriptedLLM({"posting_facts": FACTS, "assessment": ASSESS})
+
+    evaluate(posting, PROFILE, llm)
+
+    name, user = llm.calls[1]
+    assert name == "assessment"
+    full_posting, extracted = user.split("<posting_facts>", 1)
+    assert f"<posting>\n{posting}\n</posting>" in full_posting
+    assert ownership not in extracted
+
+
 def test_happy_path_passes_all_checks():
     ev = run()
     assert ev.recommendation == "APPLY" and not ev.overridden and ev.coverage == "2/2"

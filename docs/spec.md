@@ -75,6 +75,8 @@ If the scoring (§7) implies an outcome the checks don't allow, it steps toward 
 
 The model scores the role against the user's rubric; **code** turns the scores into the verdict.
 
+The scoring pass reads the full posting as evidence for all 11 expectations, alongside the extracted facts, profile, hard checks, and any confirmed company answers. This preserves responsibilities, ownership, and other context that may be missing from the extracted fields.
+
 **What the model returns:** a rating for each of 11 expectations (meaningful mission; building and creating; strategic influence plus hands-on execution; AI and technology innovation; visible customer and business impact; cross-functional collaboration; real ownership and authority; healthy leadership and culture; career growth and positioning; remote flexibility and sustainability; learning velocity), each with evidence. Also: attainability (1–10), feasibility, technical depth and fit, career direction, archetype match, direction alignment, dealbreakers (central or minor), red flags, requirements, questions (§8), one biggest reason and one biggest risk.
 
 **Requirements** `[D003]`: each is **MET** (cite a fact ID), **MISS** (the profile shows she doesn't have it), or **UNKNOWN** (the posting is ambiguous, or the profile is silent on something she could answer). Silence is never a MISS. Coverage = MET / must-haves.

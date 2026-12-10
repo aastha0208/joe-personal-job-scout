@@ -603,7 +603,7 @@ def test_questions_asked_once():
 def test_prompt_asks_once_and_no_judgement_calls():
     from joe import prompts
     text = prompts.assess_system()
-    assert prompts.PROMPT_VERSION == "v2.2" and "asked once" in text and "Never ask the candidate to judge fit" in text
+    assert prompts.PROMPT_VERSION == "v2.3" and "asked once" in text and "Never ask the candidate to judge fit" in text
 
 
 def test_review_shows_now_and_proposed_side_by_side(tmp_path):

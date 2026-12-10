@@ -86,7 +86,8 @@ def evaluate(posting: str, profile: Profile, llm: LLM, use_gates: bool = True, c
         json.dumps({k: v.model_dump() for k, v in gates.items()}, indent=1) if use_gates else "(not provided: judge constraints from the profile yourself)",
         allowed,
         profile.do_not_claim,
-        company_answers,
+        posting=posting,
+        company_answers=company_answers,
     )
     a = llm.structured(prompts.assess_system(), user, Assessment, "assessment")
     a.expectations = normalise_expectations(a.expectations)

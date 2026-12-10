@@ -46,6 +46,7 @@ Every product decision gets an ID. A decision is not "done" when it is logged he
 | D043 | **Show new and changed jobs first in All.** Sort by discovery or the latest finder-detected change, whichever is newer. Use first-seen time for older rows without a recorded change | Locked | §9.1 |
 | D044 | **Rate each expectation on three levels, with Unknown tracked separately.** Use 1 for fully meets, 0.5 for partly meets, and 0 for falls short. Unknown provisionally contributes 0.5, or 1 in the best-case check. Job Match keeps its 0–10 scale, tier thresholds, caps, and hard checks. Existing assessments keep their historical ratings and recompute rules. Updates D019 and D026 for new evaluations | Locked | §7 |
 | D045 | **Allow a separate home-city hybrid limit.** A profile can set a weekly office-day maximum for hybrid roles explicitly located in its home city. Other locations keep the general limit. An unspecified office location can leave the check unknown when the home-city exception would make a difference. Compare the upper end of a required range with the applicable maximum | Locked | §6 |
+| D046 | **Use the full posting as rubric evidence.** The scoring pass receives the original posting alongside extracted facts so it can assess what the role builds and owns and support all 11 ratings. Extracted facts continue to drive hard checks and qualification quotes | Locked | §7 |
 
 > D006 and D009 were added while this repository was being built, to make the evals checkable. The others come from the original spec work.
 
