@@ -268,7 +268,8 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
             joe_total = sum(expectation_points(e.get("_model_rating", e["rating"])) for e in expectations) / 10
         saved_questions = (ev or {}).get("questions") or {}
         role_answers = store.role_answers(key)
-        answered = [v["question"] for v in load_answers(answers_path).values()] + list(role_answers)
+        profile_answers = load_answers(answers_path).values()
+        answered = [v["question"] for v in profile_answers] + list(role_answers)
         candidate_questions = [(i, q) for i, q in enumerate(saved_questions.get("candidate_side") or [])
                                if not is_repeat_question(q, answered)]
         role_questions = [(i, q) for i, q in enumerate(saved_questions.get("role_side") or [])
@@ -277,12 +278,20 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
                                if not is_repeat_question(q, answered)]
         reqs = [{"text": r["text"], "must_have": r.get("must_have", True)}
                 for r in (ev or {}).get("requirements") or []]  # D030
-        ranked = (rank_resumes(row["posting"] or "", row["company"], list_resumes(resumes_dir), reqs)
+        resumes = list_resumes(resumes_dir)
+        archived = {r["name"] for r in store.db.execute("SELECT name FROM archived_resumes")}
+        undo_archive = request.args.get("undo_archive")
+        active_resumes = [p for p in resumes if p.name not in archived]
+        ranked = (rank_resumes(row["posting"] or "", row["company"], active_resumes, reqs)
                   if row["posting"] else [])
         return render_template("job.html", j=row, suspicious=suspicious_instructions(row["posting"] or ""), ev=ev, tailoring=fromjson(row["tailoring"]),
-                               approved=fromjson(row["approved"]), ranked=ranked, resumes_dir=resumes_dir,
+                               approved=fromjson(row["approved"]), ranked=ranked,
+                               active_resumes=active_resumes, archived_resumes=[p for p in resumes if p.name in archived],
+                               undo_archive=undo_archive if undo_archive in archived else None,
                                candidate_questions=candidate_questions, role_questions=role_questions, joe_total=joe_total,
                                recruiter_questions=recruiter_questions,
+                               profile_answers_saved=request.args.get("profile_answers_saved") == "1",
+                               role_answers_saved=request.args.get("role_answers_saved") == "1",
                                folder_path=_folder_path(row), folder_opened=bool(request.args.get("folder_opened")),
                                apply_url=safe_url(row["url"]),
                                error=request.args.get("error"), notice=request.args.get("notice"))
@@ -300,6 +309,24 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         store.db.commit()
         return redirect(url_for("job", key=key, notice=f"Added {name}. It's selected below and available for every role.")
                         + "#tailor")
+
+    @app.post("/job/<path:key>/resume/visibility")
+    def resume_visibility(key):
+        job_or_404(key)
+        name = request.form.get("resume")
+        action = request.form.get("action")
+        if name not in {p.name for p in list_resumes(resumes_dir)} or action not in ("archive", "restore"):
+            abort(400)
+        with store.db:
+            if action == "archive":
+                store.db.execute("INSERT OR IGNORE INTO archived_resumes (name) VALUES (?)", (name,))
+                notice = f"Archived {name}. You can restore it from the dropdown."
+            else:
+                store.db.execute("DELETE FROM archived_resumes WHERE name=?", (name,))
+                notice = f"Restored {name}. It's available in the dropdown."
+        return redirect(url_for("job", key=key, notice=notice,
+                                undo_archive=name if action == "archive" else None,
+                                _anchor="tailor"))
 
     @app.post("/job/<path:key>/link")
     def save_link(key):
@@ -327,7 +354,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         if len(text.strip()) < 200:
             return redirect(url_for("job", key=key, error="Paste the full posting (at least a few paragraphs)."))
         store.set_posting(key, text)
-        return redirect(url_for("job", key=key))
+        return redirect(url_for("job", key=key, description_saved=1, notice="Saved the job description.") + "#job-description")
 
     def run_eval(key) -> str | None:
         row = job_or_404(key)
@@ -375,6 +402,21 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
             return redirect(url_for("job", key=key, error="The assessment changed. Review the latest ratings and try again."))
         return redirect(url_for("job", key=key, notice="Saved your expectation edits.") + "#expectation-ratings")
 
+    @app.get("/profile/answers.yaml")
+    def profile_answers_file():
+        path = Path(answers_path).resolve()
+        if not path.is_file():
+            abort(404)
+        response = send_file(path, mimetype="text/plain", download_name="answers.yaml", conditional=False)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.get("/job/<path:key>/answers")
+    def saved_answers(key):
+        row = job_or_404(key)
+        return render_template("saved_answers.html", j=row, saved_role_answers=store.role_answers(key))
+
     @app.post("/job/<path:key>/answers")
     def answer_questions(key):
         """Save the owner's answers, then re-evaluate (one paid call).
@@ -391,9 +433,10 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         saved = " and ".join(x for x in (f"{n_mine} answer(s) about you to your profile" if n_mine else "",
                                          f"{n_company} about the company with this job" if n_company else "") if x)
         err = run_eval(key)
+        links = {"profile_answers_saved": 1 if n_mine else None, "role_answers_saved": 1 if n_company else None}
         if err:
-            return redirect(url_for("job", key=key, error=f"Saved {saved}, but {err[0].lower()}{err[1:]}"))
-        return redirect(url_for("job", key=key, notice=f"Saved {saved}; JOE re-evaluated with them."))
+            return redirect(url_for("job", key=key, error=f"Saved {saved}, but {err[0].lower()}{err[1:]}", **links))
+        return redirect(url_for("job", key=key, notice=f"Saved {saved}; JOE re-evaluated with them.", **links))
 
     @app.post("/job/<path:key>/decide")
     def decide(key):
@@ -416,6 +459,9 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
                             + "#tailor")
         if name not in files:
             return redirect(url_for("job", key=key, error=f"Put your résumés (.docx, .md or .txt) in {resumes_dir}."))
+        if store.db.execute("SELECT 1 FROM archived_resumes WHERE name=?", (name,)).fetchone():
+            return redirect(url_for("job", key=key, error="Restore this résumé before using it for a new draft.")
+                            + "#tailor")
         ev = fromjson(row["evaluation"])
         summary = ""
         if ev:

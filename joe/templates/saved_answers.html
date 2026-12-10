@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Saved answers · {{ j['title'] }}{% endblock %}
+{% block body %}
+<a href="{{ url_for('job', key=j['key']) }}" class="muted">← Back to job</a>
+<h1 style="margin-top:8px">Saved answers</h1>
+<p class="muted">{{ j['title'] }} · {{ j['company'] }}</p>
+
+{% if saved_role_answers %}
+<section class="card">
+  <h2>About the role</h2>
+  <p class="muted">Saved with this job.</p>
+  <dl>
+    {% for question, answer in saved_role_answers.items() %}
+    <dt><b>{{ question }}</b></dt>
+    <dd style="margin:4px 0 16px;white-space:pre-wrap">{{ answer }}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+{% if not saved_role_answers %}
+<p>No answers have been saved for this job yet.</p>
+{% endif %}
+{% endblock %}

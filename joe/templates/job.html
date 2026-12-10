@@ -7,16 +7,31 @@
   <div class="muted">{{ j['company'] }} · {{ j['location'] or 'location not stated' }} · {{ j['source'] }} · first seen {{ j['first_seen'] }}
     {% if apply_url %} · <a href="{{ apply_url }}" target="_blank" rel="noopener noreferrer">open posting ↗</a>{% endif %}</div></div>
 </div>
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
-{% if notice %}<div class="flag" style="margin:10px 0;font-size:14px">{{ notice }}</div>{% endif %}
+{% macro saved_links() %}
+  {% if profile_answers_saved %} <a href="{{ url_for('profile_answers_file') }}">Open profile answers file</a>{% endif %}
+  {% if profile_answers_saved and role_answers_saved %} · {% endif %}
+  {% if role_answers_saved %} <a href="{{ url_for('saved_answers', key=j['key']) }}">Open saved job answers</a>{% endif %}
+{% endmacro %}
+{% if error %}<div class="err">{{ error }}{{ saved_links() }}</div>{% endif %}
+{% if notice and not undo_archive %}<div class="flag" style="margin:10px 0;font-size:14px">{{ notice }}{{ saved_links() }}</div>{% endif %}
 
 {# ---------- 1. Job description ---------- #}
-<div class="card">
+<div class="card" id="job-description">
   <h2>1 · Job description</h2>
   {% if suspicious %}<div class="flag">⚠ This posting contains text that looks like instructions aimed at an AI. JOE and the tailoring step are told to ignore it, but read their output with extra care:
     <ul>{% for s in suspicious %}<li>“…{{ s }}…”</li>{% endfor %}</ul></div>{% endif %}
   {% if j['posting'] %}
-    <details><summary class="muted">Show the posting JOE reads</summary><pre class="posting">{{ j['posting'] }}</pre></details>
+    <details{% if request.args.get('description_saved') == '1' %} open{% endif %}>
+      <summary class="muted">Show the posting JOE reads</summary>
+      <form method="post" action="{{ url_for('save_posting', key=j['key']) }}" id="posting-form" style="margin-top:8px">{{ csrf_field }}
+        <textarea name="posting" aria-label="Job description" readonly required minlength="200" style="min-height:200px">{{ j['posting'] }}</textarea>
+        <div style="margin-top:8px">
+          <button type="button" class="secondary" id="edit-posting">Edit description</button>
+          <button type="submit" id="save-posting" hidden>Save description</button>
+        </div>
+        <p class="muted" id="posting-edit-note" hidden>Saving changes clears the previous assessment. You can evaluate the updated description when you're ready.</p>
+      </form>
+    </details>
   {% else %}
     <p class="muted">This role came from a job alert and its full description isn't on a job board the finder can read.
     Open the link, copy the description, and paste it here.</p>
@@ -181,20 +196,59 @@
 {% if j['my_decision'] in ('APPLY', 'EXPLORE') or tailoring %}
 <div class="card" id="tailor">
   <h2>4 · Tailor your résumé</h2>
-  {% if not ranked %}
-    <p class="muted">Put your résumés (.docx, .md or .txt) in <code>{{ resumes_dir }}</code>, then reload this page.
-    Tailored versions work best: the closest one is picked automatically.</p>
-  {% else %}
+  {% set ranked_names = ranked|map(attribute='path')|map(attribute='name')|list %}
+  {% set sel = j['resume_file'] if j['resume_file'] in ranked_names else (ranked[0].path.name if ranked else '') %}
   <form method="post" action="{{ url_for('tailor_job', key=j['key']) }}" class="row" data-busy="Drafting tailored changes. This usually takes 1–3 minutes.">{{ csrf_field }}
-    <div class="grow"><label>Start from (closest first)</label>
-    <select name="resume" id="resumepick">{% for r in ranked %}<option value="{{ r.path.name }}" {% if j['resume_file'] == r.path.name %}selected{% endif %}>{{ r.path.name }} — {% if r.total %}covers {{ r.covered|length }} of {{ r.total }} requirements{% else %}word match {{ '%.0f'|format(r.score*100) }}%{% endif %}{% if r.made_for_company %} · made for {{ j['company'] }}{% endif %}</option>{% endfor %}
-      <option value="__add__">+ Add a résumé…</option></select></div>
-    <button class="{% if tailoring %}secondary{% endif %}">{{ 'Re-tailor' if tailoring else 'Draft tailored changes' }}</button>
+    <div class="grow">
+      <div class="muted">Start from (closest first)</div>
+      <input type="hidden" name="resume" id="resumepick" value="{{ sel }}">
+      <details class="resume-dropdown" id="resume-dropdown">
+        <summary><span id="selected-resume">{{ sel or 'Choose a résumé' }}</span></summary>
+        <div class="resume-options">
+          {% for r in ranked %}
+          <div class="row">
+            <button type="button" class="resume-choice grow" data-resume="{{ r.path.name }}" aria-pressed="{{ 'true' if r.path.name == sel else 'false' }}">
+              {{ r.path.name }}
+              <span class="muted">{% if r.total %}Covers {{ r.covered|length }} of {{ r.total }} requirements{% else %}Word match {{ '%.0f'|format(r.score*100) }}%{% endif %}{% if r.made_for_company %} · Made for {{ j['company'] }}{% endif %}</span>
+            </button>
+            <button type="button" class="secondary" data-action="archive" data-resume="{{ r.path.name }}" aria-label="Archive {{ r.path.name }}">Archive</button>
+          </div>
+          {% endfor %}
+          {% for resume in active_resumes if resume.name not in ranked_names %}
+          <div class="row">
+            <span class="grow">{{ resume.name }}</span>
+            <button type="button" class="secondary" data-action="archive" data-resume="{{ resume.name }}" aria-label="Archive {{ resume.name }}">Archive</button>
+          </div>
+          {% endfor %}
+          <button type="button" class="resume-choice" data-action="add">+ Add a résumé…</button>
+          {% if archived_resumes %}
+          <details class="resume-archived">
+            <summary>Archived résumés</summary>
+            {% for resume in archived_resumes %}
+            <div class="row">
+              <span class="grow">{{ resume.name }}</span>
+              <button type="button" class="secondary" data-action="restore" data-resume="{{ resume.name }}" aria-label="Restore {{ resume.name }}">Restore</button>
+            </div>
+            {% endfor %}
+          </details>
+          {% endif %}
+        </div>
+      </details>
+    </div>
+    {% if ranked %}<button class="{% if tailoring %}secondary{% endif %}">{{ 'Re-tailor' if tailoring else 'Draft tailored changes' }}</button>{% endif %}
   </form>
+  {% if notice and undo_archive %}
+  <div class="flag row" style="margin-top:8px">
+    <span class="grow" role="status">{{ notice }}</span>
+    <form method="post" action="{{ url_for('resume_visibility', key=j['key']) }}">
+      {{ csrf_field }}
+      <input type="hidden" name="resume" value="{{ undo_archive }}">
+      <button class="secondary" name="action" value="restore">Undo</button>
+    </form>
+  </div>
   {% endif %}
   {# D030: what the selected résumé covers. One block per résumé; the script shows the selected one. #}
   {% if ranked and ranked[0].total %}
-  {% set sel = j['resume_file'] if j['resume_file'] in ranked|map(attribute='path')|map(attribute='name')|list else ranked[0].path.name %}
   {% for r in ranked %}
   <details class="coverage" data-resume="{{ r.path.name }}" style="margin-top:10px{% if r.path.name != sel %};display:none{% endif %}">
     <summary class="muted">What {{ r.path.name }} covers: {{ r.covered|length }} of {{ r.total }} requirements ({{ r.musts_covered }} must-have)</summary>
@@ -206,14 +260,12 @@
   </details>
   {% endfor %}
   {% endif %}
-  {# D029: add another starting résumé; it's kept for every role. #}
-  <details id="addresume" style="margin-top:12px" {% if not ranked %}open{% endif %}><summary class="muted">+ Add a résumé</summary>
-    <form method="post" action="{{ url_for('add_resume', key=j['key']) }}" enctype="multipart/form-data" class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap" id="addresumeform">{{ csrf_field }}
-      <input type="file" name="file" id="resumefile" accept=".docx,.md,.txt" required style="flex:1;min-width:220px">
-      <button class="secondary">Add résumé</button>
-    </form>
-    <p class="muted" style="margin:6px 0 0;font-size:13px">Word (.docx) keeps your layout in the tailored copy. It's saved with your other résumés, offered for every role, and selected for this one. Name it after the role or company (e.g. Sam_Rivera_AI_PM.docx) so it's easy to pick.</p>
-  </details>
+  <form method="post" action="{{ url_for('add_resume', key=j['key']) }}" enctype="multipart/form-data" id="addresumeform" hidden>
+    {{ csrf_field }}<input type="file" name="file" id="resumefile" accept=".docx,.md,.txt">
+  </form>
+  <form method="post" action="{{ url_for('resume_visibility', key=j['key']) }}" id="resume-visibility" hidden>
+    {{ csrf_field }}<input type="hidden" name="resume"><input type="hidden" name="action">
+  </form>
 </div>
 {% endif %}
 
@@ -333,6 +385,15 @@
 {% endblock %}
 {% block scripts %}
 <script>
+  const editPosting = document.getElementById("edit-posting");
+  editPosting?.addEventListener("click", () => {
+    const posting = document.querySelector("#posting-form textarea");
+    posting.readOnly = false;
+    editPosting.hidden = true;
+    document.getElementById("save-posting").hidden = false;
+    document.getElementById("posting-edit-note").hidden = false;
+    posting.focus();
+  });
   // D035: the edit box shows only when Edit is chosen for that change (without JavaScript it always shows).
   document.querySelectorAll(".editbox").forEach(box => {
     const id = box.dataset.change, radios = document.querySelectorAll(`input[name='action_${id}']`);
@@ -344,18 +405,46 @@
     radios.forEach(r => r.addEventListener("change", sync));
     sync();
   });
-  // D029: "+ Add a résumé…" in the dropdown opens the file picker; picking a file adds it straight away.
+  // Dropdown actions leave the starting résumé selected until the page reloads.
   (function () {
+    const dropdown = document.getElementById("resume-dropdown");
+    if (!dropdown) return;
     const pick = document.getElementById("resumepick"), file = document.getElementById("resumefile");
-    if (!pick || !file) return;
-    let last = pick.value === "__add__" ? (pick.options[0] || {}).value : pick.value;
-    const showCoverage = () => document.querySelectorAll(".coverage").forEach(d => {
-      d.style.display = d.dataset.resume === pick.value ? "" : "none"; });
-    pick.addEventListener("change", () => {
-      if (pick.value !== "__add__") { last = pick.value; showCoverage(); return; }
-      pick.value = last;  // keep the real résumé selected until the new one is added
-      document.getElementById("addresume").open = true;
-      file.click();
+    const summary = dropdown.querySelector("summary");
+    dropdown.addEventListener("click", event => {
+      const option = event.target.closest("button");
+      if (!option) return;
+      const action = option.dataset.action;
+      dropdown.open = false;
+      summary.focus();
+      if (!action) {
+        pick.value = option.dataset.resume;
+        document.getElementById("selected-resume").textContent = pick.value;
+        dropdown.querySelectorAll("[aria-pressed]").forEach(button => {
+          button.setAttribute("aria-pressed", String(button === option));
+        });
+        document.querySelectorAll(".coverage").forEach(d => {
+          d.style.display = d.dataset.resume === pick.value ? "" : "none";
+        });
+        return;
+      }
+      if (action === "add") {
+        file.click();
+        return;
+      }
+      const form = document.getElementById("resume-visibility");
+      form.elements.namedItem("resume").value = option.dataset.resume;
+      form.elements.namedItem("action").value = action;
+      form.requestSubmit();
+    });
+    document.addEventListener("click", event => {
+      if (!dropdown.contains(event.target)) dropdown.open = false;
+    });
+    dropdown.addEventListener("keydown", event => {
+      if (event.key === "Escape" && dropdown.open) {
+        dropdown.open = false;
+        summary.focus();
+      }
     });
     file.addEventListener("change", () => { if (file.files.length) document.getElementById("addresumeform").submit(); });
   })();

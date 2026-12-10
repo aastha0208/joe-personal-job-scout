@@ -1,12 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Job Opportunity Evaluator{% endblock %}</title>
+<script>
+  try {
+    if (localStorage.getItem("joe-theme") === "light") document.documentElement.dataset.theme = "light";
+  } catch {
+    // The page can still switch themes when browser storage is unavailable.
+  }
+</script>
 <style>
-  :root{--ink:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bg:#fafaf9;--card:#fff;--apply:#1f7a4d;--explore:#a16207;--skip:#9f1239;--accent:#1d4ed8}
+  :root{color-scheme:light;--ink:#1d1d1f;--muted:#6b6b70;--line:#e4e4e7;--bg:#fafaf9;--card:#fff;--subtle:#f3f4f6;--field:#fff;--button:#1d1d1f;--button-text:#fff;--apply:#1f7a4d;--explore:#a16207;--skip:#9f1239;--accent:#1d4ed8}
+  :root[data-theme=dark]{color-scheme:dark;--ink:#f4f4f5;--muted:#b4b4bd;--line:#41414a;--bg:#17171b;--card:#222228;--subtle:#2c2c34;--field:#1c1c22;--button:#ededf2;--button-text:#18181b;--accent:#a5c0ff}
+  a{color:var(--accent)}
   *{box-sizing:border-box} body{margin:0;font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
-  header{background:#fff;border-bottom:1px solid var(--line)} header .in{max-width:1040px;margin:0 auto;padding:12px 20px;display:flex;gap:20px;align-items:center}
+  header{background:var(--card);border-bottom:1px solid var(--line)} header .in{max-width:1040px;margin:0 auto;padding:12px 20px;display:flex;gap:12px 20px;align-items:center;flex-wrap:wrap}
+  #theme-toggle{margin-left:auto;width:40px;height:40px;padding:0;font-size:22px;line-height:1}
+  #theme-toggle[hidden]{display:none}
   header b{font-size:16px} header a{color:var(--muted);text-decoration:none} header a:hover{color:var(--ink)}
   main{max-width:1040px;margin:0 auto;padding:24px 20px 64px}
   h1{font-size:22px;margin:0 0 4px} h2{font-size:17px;margin:0 0 10px} .muted{color:var(--muted);font-size:13px}
@@ -14,10 +25,19 @@
   .badge{display:inline-block;padding:2px 10px;border-radius:999px;color:#fff;font-size:12px;font-weight:600;letter-spacing:.03em;background:#6b6b70}
   .APPLY{background:var(--apply)} .EXPLORE{background:var(--explore)} .SKIP{background:var(--skip)}
   .pill{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--line);font-size:12px;color:var(--muted)}
-  button,.btn{display:inline-block;padding:8px 14px;border:0;border-radius:8px;background:var(--ink);color:#fff;font:inherit;cursor:pointer;text-decoration:none}
-  button.secondary,.btn.secondary{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  button,.btn{display:inline-block;padding:8px 14px;border:0;border-radius:8px;background:var(--button);color:var(--button-text);font:inherit;cursor:pointer;text-decoration:none}
+  button.secondary,.btn.secondary{background:var(--card);color:var(--ink);border:1px solid var(--line)}
   button:disabled{opacity:.5;cursor:wait}
-  input[type=text],input[type=url],textarea,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+  #posting-form button[hidden]{display:none}
+  .resume-dropdown{position:relative}
+  .resume-dropdown>summary{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);cursor:pointer;overflow-wrap:anywhere}
+  .resume-options{position:absolute;z-index:2;inset-inline:0;top:100%;margin-top:4px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 5px 16px #0002;max-height:50vh;overflow:auto}
+  .resume-options .row{gap:8px;padding:4px}
+  .resume-options .resume-choice{background:transparent;color:var(--ink);text-align:left;overflow-wrap:anywhere}
+  .resume-choice .muted{display:block;font-size:13px}
+  .resume-options .resume-choice:hover,.resume-options .resume-choice[aria-pressed=true]{background:var(--subtle)}
+  .resume-archived{padding:8px}
+  input[type=text],input[type=url],textarea,select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--field);color:var(--ink)}
   textarea{min-height:90px;resize:vertical;max-height:75vh;line-height:1.5} label{font-size:13px;color:var(--muted)}
   table{width:100%;border-collapse:collapse;font-size:14px} td,th{text-align:left;padding:7px 8px;border-top:1px solid var(--line);vertical-align:top} th{color:var(--muted);font-weight:500}
   .pass{color:var(--apply)} .fail{color:var(--skip)} .unknown{color:var(--explore)}
@@ -28,24 +48,53 @@
   .flag{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:4px 10px;border-radius:6px;font-size:13px;margin-top:6px}
   .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center} .grow{flex:1}
   .tabs a{margin-right:14px;color:var(--muted);text-decoration:none;font-size:14px} .tabs a.on{color:var(--ink);font-weight:600}
-  pre.posting{white-space:pre-wrap;font:14px/1.5 inherit;max-height:420px;overflow:auto;background:#fafafa;border:1px solid var(--line);border-radius:8px;padding:12px}
+  pre.posting{white-space:pre-wrap;font:14px/1.5 inherit;max-height:420px;overflow:auto;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:12px}
   .before{color:var(--muted);text-decoration:line-through;white-space:pre-wrap} .after{white-space:pre-wrap}
   .sbs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
   .sbs > div{white-space:pre-wrap;line-height:1.55;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
-  .sbs .now{background:#fafafa} .sbs .prop{background:#fff}
+  .sbs .now{background:var(--bg)} .sbs .prop{background:var(--card)}
   .sbs .lbl{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;white-space:normal}
   del.rm{background:#fde2e2;color:#8a1c1c;text-decoration:line-through} ins.add{background:#dcf5e3;color:#14532d;text-decoration:none}
   @media (max-width:720px){.sbs{grid-template-columns:minmax(0,1fr)}}
   .busy { margin-top:10px; padding:12px 14px; border-radius:8px; background:#fff7d6; border:1px solid #e8cf6a; }
   .busy .t { font-variant-numeric: tabular-nums; color:#555; }
   .busy .spin { display:inline-block; width:12px; height:12px; margin-right:8px; border:2px solid #b8962e; border-top-color:transparent; border-radius:50%; animation: spin 1s linear infinite; vertical-align:-1px; }
+  [data-theme=dark] :is(.pass,.MET,.mirrored){color:#86efac}
+  [data-theme=dark] :is(.fail,.MISS,.gap){color:#fda4af}
+  [data-theme=dark] :is(.unknown,.UNKNOWN,.bridged,.partial){color:#fcd34d}
+  [data-theme=dark] .err{background:#451f25;border-color:#85404c;color:#fecdd3}
+  [data-theme=dark] :is(.flag,.busy){background:#3c2c15;border-color:#795523;color:#fde68a}
+  [data-theme=dark] .busy .t{color:var(--muted)}
+  [data-theme=dark] del.rm{background:#552631;color:#fecdd3}
+  [data-theme=dark] ins.add{background:#1c412e;color:#bbf7d0}
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
-<header><div class="in"><b>Job Opportunity Evaluator</b><a href="{{ url_for('inbox') }}">Inbox</a><a href="{{ url_for('add') }}">Add a job</a><a href="{{ url_for('companies') }}">Companies</a></div></header>
+<header><div class="in"><b>Job Opportunity Evaluator</b><a href="{{ url_for('inbox') }}">Inbox</a><a href="{{ url_for('add') }}">Add a job</a><a href="{{ url_for('companies') }}">Companies</a><button type="button" class="secondary" id="theme-toggle" hidden><span aria-hidden="true"></span></button></div></header>
 <main>{% block body %}{% endblock %}</main>
 <script>
+  const themeToggle = document.getElementById("theme-toggle");
+  const themeRoot = document.documentElement;
+  function updateThemeToggle() {
+    const dark = themeRoot.dataset.theme === "dark";
+    const label = dark ? "Switch to light mode" : "Switch to dark mode";
+    themeToggle.firstElementChild.textContent = dark ? "☀︎" : "☾";
+    themeToggle.setAttribute("aria-label", label);
+    themeToggle.title = label;
+  }
+  updateThemeToggle();
+  themeToggle.hidden = false;
+  themeToggle.addEventListener("click", () => {
+    const theme = themeRoot.dataset.theme === "dark" ? "light" : "dark";
+    themeRoot.dataset.theme = theme;
+    updateThemeToggle();
+    try {
+      localStorage.setItem("joe-theme", theme);
+    } catch {
+      // Keep the theme active for this page.
+    }
+  });
   // Text boxes grow to show all their text (no scrolling inside a tiny box); drag the corner for more room.
   function fitBox(t) { t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; }
   document.querySelectorAll("textarea").forEach(t => { fitBox(t); t.addEventListener("input", () => fitBox(t)); });

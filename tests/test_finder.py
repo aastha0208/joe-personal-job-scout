@@ -152,6 +152,21 @@ def test_all_inbox_promotes_new_and_changed_but_not_unchanged_jobs(tmp_path):
     assert [row["key"] for row in store.inbox()] == [older.key, newer.key]
 
 
+def test_all_inbox_moves_owner_decisions_below_jobs_awaiting_review(tmp_path):
+    store = Store(tmp_path / "jobs.sqlite")
+    jobs = [Job("greenhouse", "Acme", str(i), "PM", "u", "Canada", description="v1") for i in range(6)]
+    for i, job in enumerate(jobs):
+        store.upsert(job, True, "ok")
+        store.db.execute("UPDATE jobs SET posting_activity_at=? WHERE key=?", (f"2026-12-0{i + 1}", job.key))
+    store.save_eval(jobs[2].key, "APPLY", {})
+    store.save_eval(jobs[3].key, "SKIP", {})
+    store.record_decision(jobs[3].key, "APPLY")
+    store.record_decision(jobs[4].key, "EXPLORE")
+    store.record_decision(jobs[5].key, "SKIP")
+
+    assert [row["key"] for row in store.inbox()] == [jobs[i].key for i in (1, 0, 2, 5, 4, 3)]
+
+
 from tests.test_pipeline import ASSESS  # noqa: E402
 FACTS = {"title": "Senior PM", "work_arrangement": {"value": "remote", "quote": "Remote - Canada"},
          "eligible_locations": {"value": "Canada", "quote": "Remote - Canada"}}

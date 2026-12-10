@@ -93,6 +93,18 @@ def test_full_flow(tmp_path):
     assert b"Applied (1)" in c.get("/").data
 
 
+def test_theme_toggle_is_in_shared_header(tmp_path):
+    c, _ = make_app(tmp_path)
+    for url in ("/", "/add", "/companies"):
+        page = c.get(url).get_data(as_text=True)
+        assert '<html lang="en" data-theme="dark">' in page
+        assert 'id="theme-toggle" hidden' in page
+        assert 'dark ? "Switch to light mode" : "Switch to dark mode"' in page
+        assert 'dark ? "☀︎" : "☾"' in page
+        assert 'localStorage.getItem("joe-theme") === "light"' in page
+        assert 'localStorage.setItem("joe-theme", theme)' in page
+
+
 def test_job_without_description_asks_for_it(tmp_path):
     c, _ = make_app(tmp_path)
     from joe.finder.sources import Job
@@ -104,6 +116,37 @@ def test_job_without_description_asks_for_it(tmp_path):
     assert "Paste the full job description" in page and "Evaluate with JOE" not in page
     c.post(f"/job/{j.key}/posting", data={"posting": POSTING})
     assert "Evaluate with JOE" in c.get(f"/job/{j.key}").get_data(as_text=True)
+
+
+def test_edit_job_description_keeps_the_edit_after_board_refresh(tmp_path):
+    from joe.finder.sources import Job
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    store = Store(tmp_path / "j.sqlite")
+    job_url = "https://example.com/jobs/123"
+    original = Job("greenhouse", "Bluefin Bank", "123", "Principal PM", job_url, "Canada", description=POSTING)
+    store.upsert(original, True, "ok")
+    url = f"/job/{original.key}"
+    c.post(f"{url}/evaluate")
+    c.post(f"{url}/decide", data={"decision": "EXPLORE"})
+    assert store.get(original.key)["evaluation"]
+    page = c.get(url).get_data(as_text=True)
+    assert page.count('name="posting"') == 1
+    assert 'aria-label="Job description" readonly' in page
+    assert "Edit description" in page and 'id="save-posting" hidden' in page
+    calls = len(llm.calls)
+
+    edited = POSTING + "\nThe role owns the roadmap."
+    page = c.post(f"{url}/posting", data={"posting": edited}, follow_redirects=True).get_data(as_text=True)
+    assert "Saved the job description" in page and "The role owns the roadmap." in page
+    assert '<details open>' in page and 'aria-label="Job description" readonly' in page
+    assert "Evaluate with JOE" in page and len(llm.calls) == calls
+    assert store.get(original.key)["my_decision"] == "EXPLORE"
+    refreshed = Job("greenhouse", "Bluefin Bank", "123", "Principal PM", job_url, "Canada",
+                    description=POSTING + "\nUpdated by the company.")
+    assert store.upsert(refreshed, True, "ok") == "changed"
+    assert store.get(original.key)["posting"] == edited
 
 
 def test_short_posting_rejected(tmp_path):
@@ -296,6 +339,13 @@ def test_answering_joes_questions(tmp_path):
                                             "answer_1": "", "answer_9": "ignored", "question_0": "forged"},
                follow_redirects=True)
     assert "Saved 1 answer(s) about you to your profile" in r.get_data(as_text=True)
+    page = r.get_data(as_text=True)
+    assert 'href="/profile/answers.yaml">Open profile answers file' in page
+    assert "Open saved job answers" not in page
+    saved_file = c.get("/profile/answers.yaml")
+    assert saved_file.mimetype == "text/plain"
+    assert saved_file.headers["Cache-Control"] == "no-store"
+    assert saved_file.data == (tmp_path / "answers.yaml").read_bytes()
     saved = yaml.safe_load((tmp_path / "answers.yaml").read_text(encoding="utf-8"))
     assert list(saved) == ["C01"] and saved["C01"]["question"] == "Have you owned pricing inputs for an AI product?"
     assert saved["C01"]["job"] == key
@@ -408,6 +458,10 @@ def test_company_answers_saved_with_job_and_given_to_joe(tmp_path):
                follow_redirects=True)
     page = r.get_data(as_text=True)
     assert "Saved 1 about the company with this job" in page and "about you" not in page
+    assert f'href="/job/{key}/answers">Open saved job answers' in page
+    assert "Open profile answers file" not in page
+    saved_page = c.get(f"/job/{key}/answers").get_data(as_text=True)
+    assert ">Recruiter: no, evaluation stays with this PM.</dd>" in saved_page
     assert Store(tmp_path / "j.sqlite").role_answers(key) == {
         "Is the team hiring a separate ML evaluation lead?": "Recruiter: no, evaluation stays with this PM."}
     assert not (tmp_path / "answers.yaml").exists()  # about the job, not the profile
@@ -592,7 +646,7 @@ def test_add_a_resume_from_step_4(tmp_path):
     assert "a readable Word file" in up("cv.docx", b"not a zip")
     assert "over 5 MB" in up("big.txt", b"x" * (5 * 1024 * 1024 + 1))
     page = up("../../Sam AI PM.md", b"Sam Rivera\nSenior PM for AI evaluation.\n")
-    assert "Added Sam_AI_PM.md" in page and '<option value="Sam_AI_PM.md" selected>' in page
+    assert "Added Sam_AI_PM.md" in page and 'id="resumepick" value="Sam_AI_PM.md"' in page
     assert (tmp_path / "resumes" / "Sam_AI_PM.md").exists() and not (tmp_path / "Sam AI PM.md").exists()
     assert "Added Sam_AI_PM_2.md" in up("Sam AI PM.md", b"another version")  # never overwrites
     buf = io.BytesIO()
@@ -608,10 +662,45 @@ def test_add_resume_is_in_the_dropdown(tmp_path):
     key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
     c.post(f"/job/{key}/decide", data={"decision": "APPLY"})
     page = c.get(f"/job/{key}").get_data(as_text=True)
-    assert '<option value="__add__">+ Add a résumé…</option></select>' in page and 'id="resumefile"' in page
+    dropdown = page.split('id="resume-dropdown">', 1)[1].split("</form>", 1)[0]
+    assert 'data-action="add">+ Add a résumé…</button>' in dropdown
+    assert 'data-resume="Sam_base.md" aria-pressed="true"' in dropdown
+    assert 'data-action="archive" data-resume="Sam_base.md"' in dropdown
+    assert 'id="addresumeform" hidden' in page and 'id="resumefile"' in page
+    assert "Manage résumés" not in page
     n = len(llm.calls)
     page = c.post(f"/job/{key}/tailor", data={"resume": "__add__"}, follow_redirects=True).get_data(as_text=True)
     assert "Choose a résumé to start from" in page and len(llm.calls) == n  # no paid call
+
+
+def test_archive_and_restore_starting_resume(tmp_path):
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    c.post(f"/job/{key}/decide", data={"decision": "APPLY"})
+    job = f"/job/{key}"
+    name = "Sam_base.md"
+    option = f'class="resume-choice grow" data-resume="{name}"'
+    assert option in c.get(job).get_data(as_text=True)
+
+    n = len(llm.calls)
+    confirmation = c.post(f"{job}/resume/visibility", data={"resume": name, "action": "archive"},
+                          follow_redirects=True)
+    page = confirmation.get_data(as_text=True)
+    assert f"Archived {name}" in page and '<button class="secondary" name="action" value="restore">Undo</button>' in page
+    assert page.index('id="resume-dropdown"') < page.index(f"Archived {name}") < page.index(">Undo</button>")
+    assert confirmation.history[-1].location.endswith("#tailor")
+    dropdown = page.split('id="resume-dropdown">', 1)[1].split("</form>", 1)[0]
+    assert option not in dropdown and 'data-action="restore" data-resume="Sam_base.md"' in dropdown
+    assert '<details class="resume-archived">' in dropdown
+    assert 'data-action="add"' in dropdown
+    assert (tmp_path / "resumes" / name).read_text() == RESUME
+    blocked = c.post(f"{job}/tailor", data={"resume": name}, follow_redirects=True)
+    assert "Restore this résumé before using it" in blocked.get_data(as_text=True)
+
+    undone = c.post(f"{job}/resume/visibility", data={"resume": name, "action": "restore"}, follow_redirects=True)
+    assert option in undone.get_data(as_text=True) and ">Undo</button>" not in undone.get_data(as_text=True)
+    assert len(llm.calls) == n
 
 
 def test_resumes_ranked_by_requirements_covered(tmp_path):
@@ -637,7 +726,8 @@ def test_step_4_shows_requirement_coverage(tmp_path):
     key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
     c.post(f"/job/{key}/decide", data={"decision": "APPLY"})
     page = c.get(f"/job/{key}").get_data(as_text=True)
-    assert "Sam_base.md — covers " in page and " of 2 requirements" in page and "word match" not in page
+    assert 'data-resume="Sam_base.md" aria-pressed="true"' in page
+    assert "Covers " in page and " of 2 requirements" in page and "Word match" not in page
     assert 'class="coverage" data-resume="Sam_base.md"' in page and "What Sam_base.md covers:" in page
 
 

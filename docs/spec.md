@@ -21,6 +21,8 @@ A local web app (`joe serve`, http://127.0.0.1:5050) and a command-line tool tha
 
 It runs on the user's machine `[D007]`: no hosting and no accounts. Jobs, verdicts, decisions, answers and tailoring are kept in local files under `data/private/` (git-ignored). Nothing leaves the machine except calls to the model.
 
+The top-right header offers a Light/Dark toggle across the web app. It shows a sun in dark mode and a moon in light mode, indicating the theme it will switch to. Dark is the default, and the browser remembers the selected theme. `[D055]` `[D056]` `[D057]`
+
 ## 3. Outcomes `[D001] [D004] [D010]`
 
 | Outcome (shown as) | Stored as | Meaning | Next step |
@@ -107,6 +109,7 @@ Under **Show full assessment**, the owner can override any expectation rating or
 ## 8. Questions and answers `[D008] [D023] [D024] [D025] [D034]`
 
 Saved answers suppress matching questions when showing an assessment, including older assessments and failed re-evaluations. `[D047]`
+The save confirmation links directly to the local `answers.yaml` file for profile answers and to the saved job record for role answers stored in SQLite. The links are available after a failed evaluation too. `[D051]`
 
 **Asked once** `[D034]`: on every outcome, JOE lists every question that could change the verdict in one go, most decisive first, **at most 5 per side**:
 
@@ -134,7 +137,7 @@ Saved answers suppress matching questions when showing an assessment, including 
 
 ### 9.1 Inbox `[D021] [D022] [D027] [D043]`
 
-**All** sorts visible jobs by when they were first saved or when the finder last detected a posting change, newest first. Routine rechecks do not affect this order.
+**All** shows unevaluated jobs without an owner decision first, then evaluated jobs awaiting a decision, then jobs the owner marked Pursue, Explore, or Skip. Within each group, sort by when the job was first saved or when the finder last detected a posting change, newest first. Routine rechecks do not affect this order. `[D052]`
 
 - **Tabs:** All, New, Pursue, Skip, Explore, Applied. A job's place: **Applied** if marked applied; else **the user's own decision**; else **JOE's verdict** ("JOE's call" shown); else **New**.
 - **Each card:** one label, title, company, location, source, and JOE's **Why** and **Risk** `[D022]`.
@@ -147,12 +150,16 @@ One box for the full job description and one **Evaluate** button. Company and ti
 
 ## 10. The job page
 
+Under **Show the posting JOE reads**, the description opens read-only. **Edit description** unlocks that field and **Save description** saves it. A changed description clears the previous assessment and remains in use across finder refreshes. Saving makes no model call. `[D050]`
+
 1. **Job description:** collapsed; jobs without a description ask for it to be pasted.
 2. **JOE's assessment** `[D022]`: the outcome, **Why** and **Risk** first; then, if it applies, the hard-check override note and the "would be a Skip, but…" note `[D026]`; then the questions with answer boxes (§8). Everything else (tier, Job Match, scores, rubric table, red flags, recruiter questions, hard checks, requirements) is under **Show full assessment**.
 3. **Your decision:** Pursue / Explore / Skip with an optional note. Disagreements with JOE become eval labels.
 4. **Tailor your résumé** (after Pursue or Explore) `[D029] [D030] [D031]`:
    - **Start from:** the starting résumés in `data/private/resumes/`, ranked for this job by **requirements covered** (must-haves first, then all; a file named for the company wins ties). A requirement counts as covered when at least half of its key words, and at least two, appear in the résumé. The selected résumé's covered and missing requirements are listed. Unevaluated jobs fall back to word overlap.
    - **+ Add a résumé…** in the dropdown uploads another (.docx, .md or .txt, ≤ 5 MB, checked, never overwriting).
+   - The dropdown places **Archive** beside each starting résumé. Archived files are hidden as starting choices across jobs, kept available for existing drafts and exports, and can be restored under **Archived résumés**. `[D049]` `[D053]`
+   - The archive confirmation appears below the dropdown and includes **Undo**, which restores the résumé just archived. `[D054]`
    - **Draft tailored changes** asks the model for changes (headline, profile, role titles and summaries, bullets, competencies), each tied to the posting line it serves. It may reword and reorder, **never invent**: facts come only from the résumé and confirmed facts (profile facts and saved answers) `[D031]`.
 5. **Review each change** `[D035]`: **Now** and **Proposed** side by side, changed words highlighted; Accept, Edit or Reject each one; the edit box opens on Edit, and typing in it selects Edit. Automatic checks flag a number not found in the résumé or confirmed facts, and anything on the do-not-claim list; flagged changes start as Reject.
 6. **Approved** `[D032]`: approved changes written into a copy of the starting Word résumé, layout kept, then saved as PDF (Word, or LibreOffice). Warnings for a box grown past its space, duplicated text, and changes that couldn't be placed. The original is never modified. Preview PDF, Download PDF and Word, Open folder (which may open behind the browser, so the full path is shown with **Copy path**).

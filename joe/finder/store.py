@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   my_decision TEXT, my_note TEXT
 );
 CREATE TABLE IF NOT EXISTS seen_emails (message_id TEXT PRIMARY KEY, seen_at TEXT, jobs INTEGER);
+CREATE TABLE IF NOT EXISTS archived_resumes (name TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS boards (company TEXT PRIMARY KEY, ats TEXT, slug TEXT, checked_at TEXT);
 CREATE TABLE IF NOT EXISTS details (url TEXT PRIMARY KEY, stamp TEXT, payload TEXT, fetched_at REAL);
 CREATE TABLE IF NOT EXISTS follows (company TEXT PRIMARY KEY, name TEXT, ats TEXT, slug TEXT,
@@ -39,6 +40,7 @@ EXTRA_COLUMNS = {
     "role_answers": "TEXT",  # D025: what the owner found out from the company, {question: answer}
     "dismissed_at": "TEXT",  # D027: hidden by the owner; kept so the finder doesn't bring it back
     "posting_activity_at": "TEXT",  # D043: first saved or last changed by the finder
+    "posting_edited": "INTEGER NOT NULL DEFAULT 0",
 }
 STATUSES = ("new", "evaluated", "pursuing", "skipped", "tailored", "approved", "applied")
 
@@ -87,7 +89,9 @@ class Store:
         elif row["content_hash"] != job.content_hash:
             self.db.execute(
                 "UPDATE jobs SET title=?,location=?,content_hash=?,last_seen=?,closed_at=NULL,prefilter_pass=?,"
-                "prefilter_reason=?,recommendation=NULL,evaluation=NULL,posting=COALESCE(?,posting),"
+                "prefilter_reason=?,recommendation=CASE WHEN posting_edited=0 THEN NULL ELSE recommendation END,"
+                "evaluation=CASE WHEN posting_edited=0 THEN NULL ELSE evaluation END,"
+                "posting=CASE WHEN posting_edited=0 THEN COALESCE(?,posting) ELSE posting END,"
                 "posting_activity_at=? WHERE key=?",
                 (job.title, job.location, job.content_hash, now, int(passed), reason,
                  job.as_posting() if job.description else None, datetime.now().isoformat(" "), job.key))
@@ -117,6 +121,8 @@ class Store:
         while True:
             row = self.get(key)
             if row is None:
+                return
+            if row["posting_edited"] and "_posting" in evaluation and evaluation["_posting"] != row["posting"]:
                 return
             previous = json.loads(row["evaluation"]) if row["evaluation"] else {}
             expectations = previous.get("assessment", {}).get("expectations", [])
@@ -213,7 +219,11 @@ class Store:
         self.db.commit()
 
     def set_posting(self, key: str, posting: str) -> None:
-        self.db.execute("UPDATE jobs SET posting=? WHERE key=?", (posting.strip(), key))
+        text = posting.strip()
+        self.db.execute(
+            "UPDATE jobs SET posting=?,posting_edited=1,recommendation=NULL,evaluation=NULL "
+            "WHERE key=? AND posting IS NOT ?", (text, key, text)
+        )
         self.db.commit()
 
     def role_answers(self, key: str) -> dict[str, str]:
@@ -261,7 +271,9 @@ class Store:
             q += (" ORDER BY CASE recommendation WHEN 'APPLY' THEN 0 WHEN 'EXPLORE' THEN 1 WHEN 'SKIP' THEN 3 ELSE 2 END,"
                   " first_seen DESC")
         else:
-            q += " ORDER BY COALESCE(posting_activity_at, first_seen) DESC, rowid DESC"
+            q += (" ORDER BY CASE WHEN my_decision IN ('APPLY','EXPLORE','SKIP') THEN 2"
+                  " WHEN evaluation IS NULL THEN 0 ELSE 1 END,"
+                  " COALESCE(posting_activity_at, first_seen) DESC, rowid DESC")
         return self.db.execute(q, args).fetchall()
 
     def counts(self) -> dict[str, int]:
