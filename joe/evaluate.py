@@ -48,7 +48,9 @@ SAME_QUESTION = 0.6  # share of the shorter question's key words found in the ot
 
 
 def _q_words(q: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", q.lower()) if w not in _Q_STOP and len(w) > 2}
+    words = re.findall(r"[a-z0-9]+", q.lower())
+    return {re.sub(r"(?<=[a-z]{3})(?:ed|s)$", "", word)
+            for word in words if word not in _Q_STOP and len(word) > 2}
 
 
 def _asked_before(clarifications: dict[str, str], company_answers: str) -> list[str]:
@@ -57,9 +59,12 @@ def _asked_before(clarifications: dict[str, str], company_answers: str) -> list[
     return [m.group(1) for t in texts if (m := re.search(r"Asked:\s*(.+?)\s+Answered:", t))]
 
 
-def _is_repeat(q: str, answered: list[str]) -> bool:
+def is_repeat_question(q: str, answered: list[str]) -> bool:
+    normalized = re.findall(r"\w+", q.casefold())
     w = _q_words(q)
     for a in answered:
+        if normalized == re.findall(r"\w+", a.casefold()):
+            return True
         o = _q_words(a)
         if w and o and len(w & o) / min(len(w), len(o)) >= SAME_QUESTION:
             return True
@@ -68,7 +73,7 @@ def _is_repeat(q: str, answered: list[str]) -> bool:
 
 def tidy_questions(questions: Questions, answered: list[str]) -> Questions:
     """D034 backstop: drop questions that reword one already answered, and cap each side."""
-    keep = lambda qs: [q for q in qs if not _is_repeat(q, answered)][:MAX_QUESTIONS]
+    keep = lambda qs: [q for q in qs if not is_repeat_question(q, answered)][:MAX_QUESTIONS]
     return Questions(candidate_side=keep(questions.candidate_side), role_side=keep(questions.role_side))
 
 

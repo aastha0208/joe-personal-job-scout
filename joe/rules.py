@@ -261,3 +261,24 @@ def recompute_outcome(ev: dict) -> dict:
             "model_recommendation": implied, "recommendation": final, "overridden": final != implied,
             "unknown_expectations": sum(unknown), "job_match_if_confirmed": best_case_match(scores, unknown, confirmed),
             "lifted_from_skip": bool(lifted)}
+
+
+def apply_expectation_overrides(ev: dict, ratings: dict[str, float | None], evidence: dict[str, str]) -> dict:
+    """Apply owner ratings while retaining the model rating and its evidence."""
+    assessment = ev["assessment"]
+    expectations = []
+    for entry in assessment["expectations"]:
+        expectation = dict(entry)
+        model_rating = expectation.pop("_model_rating", expectation["rating"])
+        model_evidence = expectation.pop("_model_evidence", expectation["evidence"])
+        name = expectation["expectation"]
+        expectation["rating"] = ratings.get(name, model_rating)
+        expectation["evidence"] = evidence.get(name, model_evidence)
+        if name in ratings:
+            expectation["_model_rating"] = model_rating
+        if name in evidence:
+            expectation["_model_evidence"] = model_evidence
+        expectations.append(expectation)
+    updated = recompute_outcome({**ev, "assessment": {**assessment, "expectations": expectations}})
+    updated["scores"] = {**updated["scores"], "career_fit": round(updated["job_match"])}
+    return updated

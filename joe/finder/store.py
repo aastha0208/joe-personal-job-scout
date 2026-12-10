@@ -112,11 +112,44 @@ class Store:
         return bool(r and r["prefilter_pass"] and r["recommendation"] is None)
 
     def save_eval(self, key: str, recommendation: str, evaluation: dict) -> None:
-        self.db.execute("UPDATE jobs SET recommendation=?, evaluation=?, evaluated_at=?, "
-                        "status=CASE WHEN status IN ('new','evaluated') OR status IS NULL THEN 'evaluated' ELSE status END "
-                        "WHERE key=?",
-                        (recommendation, json.dumps(evaluation), time.strftime("%Y-%m-%d %H:%M"), key))
+        from ..rules import apply_expectation_overrides
+
+        while True:
+            row = self.get(key)
+            if row is None:
+                return
+            previous = json.loads(row["evaluation"]) if row["evaluation"] else {}
+            expectations = previous.get("assessment", {}).get("expectations", [])
+            ratings = {e["expectation"]: e["rating"] for e in expectations if "_model_rating" in e}
+            evidence = {e["expectation"]: e["evidence"] for e in expectations if "_model_evidence" in e}
+            result = evaluation
+            if (ratings or evidence) and previous.get("_posting") == evaluation.get("_posting"):
+                result = apply_expectation_overrides(evaluation, ratings, evidence)
+            updated = self.db.execute(
+                "UPDATE jobs SET recommendation=?, evaluation=?, evaluated_at=?, "
+                "status=CASE WHEN status IN ('new','evaluated') OR status IS NULL THEN 'evaluated' ELSE status END "
+                "WHERE key=? AND evaluation IS ? AND posting IS ?",
+                (result.get("recommendation", recommendation), json.dumps(result), time.strftime("%Y-%m-%d %H:%M"),
+                 key, row["evaluation"], row["posting"]),
+            )
+            self.db.commit()
+            if updated.rowcount:
+                return
+            latest = self.get(key)
+            if latest is None or latest["posting"] != row["posting"]:
+                return
+
+    def save_expectation_overrides(self, key: str, saved: str, ratings: dict[str, float | None],
+                                   evidence: dict[str, str]) -> bool:
+        from ..rules import apply_expectation_overrides
+
+        result = apply_expectation_overrides(json.loads(saved), ratings, evidence)
+        updated = self.db.execute(
+            "UPDATE jobs SET recommendation=?, evaluation=? WHERE key=? AND evaluation IS ?",
+            (result["recommendation"], json.dumps(result), key, saved),
+        )
         self.db.commit()
+        return bool(updated.rowcount)
 
     def refilter(self, check) -> list[tuple[str, bool, str]]:
         """D036: re-apply the prefilter to stored, open, finder-found jobs, so changed settings take effect.

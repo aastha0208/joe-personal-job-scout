@@ -17,7 +17,7 @@ from pathlib import Path
 from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for
 
 from .answers import load_answers, load_profile, save_answers
-from .evaluate import evaluate
+from .evaluate import evaluate, is_repeat_question
 from .finder.pipeline import FinderConfig, run as run_finder, write_digest
 from .finder.dedupe import UNKNOWN, find_same, guess_company, guess_title
 from .finder.store import PLACES, STATUSES, Store
@@ -28,6 +28,7 @@ PLACE_LABELS = {"new": "New", "pursue": "Pursue", "explore": "Explore", "skip": 
 PLACE_BADGE = {"pursue": "APPLY", "explore": "EXPLORE", "skip": "SKIP", "applied": "APPLY", "new": ""}
 from .llm import LLM, AnthropicLLM
 from .models import Profile
+from .rules import expectation_points
 from .resume import list_resumes, rank_resumes, read_resume
 from .tailor import apply_review, render_package, split_title, tailor
 from .docx_export import apply_changes, to_pdf
@@ -260,14 +261,28 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
     @app.get("/job/<path:key>")
     def job(key):
         row = job_or_404(key)
+        ev = fromjson(row["evaluation"])
+        expectations = ((ev or {}).get("assessment") or {}).get("expectations") or []
+        joe_total = None
+        if any("_model_rating" in e for e in expectations):
+            joe_total = sum(expectation_points(e.get("_model_rating", e["rating"])) for e in expectations) / 10
+        saved_questions = (ev or {}).get("questions") or {}
+        role_answers = store.role_answers(key)
+        answered = [v["question"] for v in load_answers(answers_path).values()] + list(role_answers)
+        candidate_questions = [(i, q) for i, q in enumerate(saved_questions.get("candidate_side") or [])
+                               if not is_repeat_question(q, answered)]
+        role_questions = [(i, q) for i, q in enumerate(saved_questions.get("role_side") or [])
+                          if not is_repeat_question(q, answered)]
+        recruiter_questions = [q for q in ((ev or {}).get("assessment") or {}).get("recruiter_questions", [])
+                               if not is_repeat_question(q, answered)]
         reqs = [{"text": r["text"], "must_have": r.get("must_have", True)}
-                for r in (fromjson(row["evaluation"]) or {}).get("requirements") or []]  # D030
+                for r in (ev or {}).get("requirements") or []]  # D030
         ranked = (rank_resumes(row["posting"] or "", row["company"], list_resumes(resumes_dir), reqs)
                   if row["posting"] else [])
-        return render_template("job.html", j=row, suspicious=suspicious_instructions(row["posting"] or ""), ev=fromjson(row["evaluation"]), tailoring=fromjson(row["tailoring"]),
+        return render_template("job.html", j=row, suspicious=suspicious_instructions(row["posting"] or ""), ev=ev, tailoring=fromjson(row["tailoring"]),
                                approved=fromjson(row["approved"]), ranked=ranked, resumes_dir=resumes_dir,
-                               known_answers={v["question"].strip().lower(): v["answer"] for v in load_answers(answers_path).values()},
-                               role_answers=store.role_answers(key),
+                               candidate_questions=candidate_questions, role_questions=role_questions, joe_total=joe_total,
+                               recruiter_questions=recruiter_questions,
                                folder_path=_folder_path(row), folder_opened=bool(request.args.get("folder_opened")),
                                apply_url=safe_url(row["url"]),
                                error=request.args.get("error"), notice=request.args.get("notice"))
@@ -333,6 +348,32 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
     def evaluate_job(key):
         err = run_eval(key)
         return redirect(url_for("job", key=key, error=err) if err else url_for("job", key=key))
+
+    @app.post("/job/<path:key>/ratings")
+    def save_ratings(key):
+        row = job_or_404(key)
+        ev = fromjson(row["evaluation"]) or {}
+        expectations = (ev.get("assessment") or {}).get("expectations") or []
+        if not expectations or any("rating" not in e for e in expectations):
+            return redirect(url_for("job", key=key, error="Evaluate this role with the current rubric first."))
+        choices = {"0": 0, "0.5": 0.5, "1": 1, "unknown": None}
+        ratings = {}
+        evidence = {}
+        for expectation in expectations:
+            name = expectation["expectation"]
+            value = request.form.get(name, "joe")
+            if value != "joe":
+                if value not in choices:
+                    abort(400)
+                ratings[name] = choices[value]
+            note = request.form.get(f"evidence_{name}", "").strip()
+            if len(note) > 2000:
+                abort(400, "Expectation evidence must be 2000 characters or fewer.")
+            if note:
+                evidence[name] = note
+        if not store.save_expectation_overrides(key, row["evaluation"], ratings, evidence):
+            return redirect(url_for("job", key=key, error="The assessment changed. Review the latest ratings and try again."))
+        return redirect(url_for("job", key=key, notice="Saved your expectation edits.") + "#expectation-ratings")
 
     @app.post("/job/<path:key>/answers")
     def answer_questions(key):

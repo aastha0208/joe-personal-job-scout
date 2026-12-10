@@ -40,23 +40,22 @@
     <p style="margin:10px 0 0"><b>Why:</b> {{ ev.biggest_reason }}<br><b>Risk:</b> {{ ev.biggest_risk }}</p>
     {% if ev.overridden %}<p class="muted" style="margin:6px 0 0">Your hard constraints only allow {{ ev.allowed_outcomes|map('outcome')|join(' / ') }}, so JOE's {{ ev.model_recommendation|outcome }} became {{ ev.recommendation|outcome }}.</p>{% endif %}
     {% if ev.lifted_from_skip and not ev.overridden %}<p style="margin:8px 0 0">On what's known so far this would be a Skip (Job Match {{ ev.job_match }}/10), but {{ ev.unknown_expectations }} of the 11 things you care about are unknown. If they check out it goes up to {{ ev.job_match_if_confirmed }}/10, so JOE says Explore. Your answers below will settle it.</p>{% endif %}
-    {% set qs = ev.questions.candidate_side + ev.questions.role_side %}
-    {% if qs %}{# D024: on every outcome. Every question gets an answer box (D023 about you, D025 about the role). #}
+    {% if candidate_questions or role_questions %}{# D024: on every outcome. Every question gets an answer box (D023 about you, D025 about the role). #}
       <form method="post" action="{{ url_for('answer_questions', key=j['key']) }}" class="answers" style="margin-top:12px"
             data-busy="Re-evaluating with your answers. This usually takes 30–90 seconds.">{{ csrf_field }}
         <p style="margin:0"><b>JOE couldn't tell a few things. Your answers could change the verdict:</b></p>
-        {% if ev.questions.candidate_side %}
+        {% if candidate_questions %}
         <h3 style="margin:14px 0 0;font-size:15px">About you <span class="muted" style="font-weight:400">· saved to your profile, so future jobs won't ask again</span></h3>
-        {% for q in ev.questions.candidate_side %}
+        {% for i, q in candidate_questions %}
         <div style="margin-top:10px;font-size:15px;color:inherit">{{ q }}</div>
-        <textarea name="answer_{{ loop.index0 }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="Your answer (leave blank if you're not sure)">{{ known_answers.get(q.strip().lower(), '') }}</textarea>
+        <textarea name="answer_{{ i }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="Your answer (leave blank if you're not sure)"></textarea>
         {% endfor %}
         {% endif %}
-        {% if ev.questions.role_side %}
+        {% if role_questions %}
         <h3 style="margin:18px 0 0;font-size:15px">About the role <span class="muted" style="font-weight:400">· found out from the recruiter or the company? Tell JOE. Saved with this job</span></h3>
-        {% for q in ev.questions.role_side %}
+        {% for i, q in role_questions %}
         <div style="margin-top:10px;font-size:15px;color:inherit">{{ q }}</div>
-        <textarea name="company_{{ loop.index0 }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="What you found out (leave blank if you don't know yet)">{{ role_answers.get(q.strip(), '') }}</textarea>
+        <textarea name="company_{{ i }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="What you found out (leave blank if you don't know yet)"></textarea>
         {% endfor %}
         {% endif %}
         <div class="row" style="margin-top:12px"><span class="grow muted">Blank boxes are skipped. One paid re-evaluation.</span>
@@ -64,10 +63,10 @@
       </form>
     {% endif %}
 
-    <details style="margin-top:12px"><summary class="muted">Show full assessment</summary>
+    <details style="margin-top:12px"{% if notice == "Saved your expectation edits." %} open{% endif %}><summary class="muted">Show full assessment</summary>
     <div class="row" style="margin-top:10px">
       <b>{{ ev.priority }}</b>
-      <span class="muted">Job Match {{ ev.job_match }}/10 · {{ ev.total }}/{{ total_points }} · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
+      <span class="muted">Job Match {{ ev.job_match }}/10 · {% if joe_total is not none %}Your total {{ ev.total }}/{{ total_points }} · JOE's total {{ joe_total }}/{{ total_points }}{% else %}{{ ev.total }}/{{ total_points }}{% endif %} · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
     </div>
     <div class="muted" style="margin-top:4px">{{ ev.priority_reasons|join(' · ') }}</div>
 
@@ -77,24 +76,58 @@
     <p style="margin:0">{{ a.owns }}</p>
     <p class="muted" style="margin:4px 0 0">Technical depth: <b>{{ a.technical_depth }}</b> · fit: <b>{{ a.technical_depth_fit }}</b></p>
 
-    <h3 style="margin:14px 0 4px;font-size:15px">Expectation ratings</h3>
+    <h3 style="margin:14px 0 4px;font-size:15px" id="expectation-ratings">Expectation ratings</h3>
     <table><tr><th>Expectation</th><th>Rating</th><th>Evidence or limitation</th></tr>
     {% set rating_labels = {1: '1 · Fully meets', 0.5: '0.5 · Partly meets', 0: '0 · Falls short', none: 'Unknown'} %}
     {% for e in a.expectations %}
     <tr><td>{{ e.expectation }}</td>
-      <td><b>{{ rating_labels[e.rating] if 'rating' in e else e.score ~ '/10' }}</b></td>
-      <td>{{ e.evidence }}</td></tr>
+      <td>
+        {% if '_model_rating' in e %}<span class="muted">Your rating</span><br>{% endif %}
+        <b>{{ rating_labels[e.rating] if 'rating' in e else e.score ~ '/10' }}</b>
+        {% if '_model_rating' in e %}
+        <div class="muted" style="margin-top:4px">JOE's rating<br>{{ rating_labels[e._model_rating] }}</div>
+        {% endif %}
+      </td>
+      <td>{% if '_model_evidence' in e %}<span class="muted">Your evidence:</span> {% elif '_model_rating' in e %}<span class="muted">JOE's evidence:</span> {% endif %}{{ e.evidence }}</td></tr>
     {% endfor %}
     {% if has_ratings and ev.unknown_expectations %}<tr><td colspan="3">Unknown ratings provisionally count as 0.5 toward the total.</td></tr>{% endif %}
-    <tr><td><b>Total</b></td><td><b>{{ ev.total }}</b>/{{ total_points }}</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr></table>
+    {% if joe_total is not none %}
+    <tr><td><b>Your total</b></td><td><b>{{ ev.total }}</b>/{{ total_points }}</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr>
+    <tr><td><b>JOE's total</b></td><td><b>{{ joe_total }}</b>/{{ total_points }}</td><td></td></tr>
+    {% else %}
+    <tr><td><b>Total</b></td><td><b>{{ ev.total }}</b>/{{ total_points }}</td><td>Job Match <b>{{ ev.job_match }}</b>/10</td></tr>
+    {% endif %}
+    </table>
 
-    {% if a.dealbreakers or a.red_flags or a.recruiter_questions %}
+    {% if has_ratings %}
+    <details style="margin-top:12px">
+      <summary>Edit expectation ratings and evidence</summary>
+      <form method="post" action="{{ url_for('save_ratings', key=j['key']) }}" class="answers">{{ csrf_field }}
+        <p class="muted">Job Match uses your ratings. Your edits apply when you re-evaluate this posting. Leave a note blank to use JOE's evidence.</p>
+        {% for e in a.expectations %}
+        <label class="row" style="margin-bottom:6px"><span class="grow">{{ e.expectation }}</span>
+          <select name="{{ e.expectation }}">
+            <option value="joe">Use JOE's rating</option>
+            {% for rating, label in rating_labels.items() %}
+            <option value="{{ 'unknown' if rating is none else rating }}"{% if '_model_rating' in e and e.rating == rating %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <textarea name="evidence_{{ e.expectation }}" aria-label="Evidence or limitation for {{ e.expectation }}"
+                  rows="2" maxlength="2000" placeholder="{{ e.get('_model_evidence', e.evidence) }}">{{ e.evidence if '_model_evidence' in e else '' }}</textarea>
+        {% endfor %}
+        <button>Save expectation edits</button>
+      </form>
+    </details>
+    {% endif %}
+
+    {% if a.dealbreakers or a.red_flags or recruiter_questions %}
     <h3 style="margin:14px 0 4px;font-size:15px">Red flags and due diligence</h3>
     <ul style="margin:0">
       {% for d in a.dealbreakers %}<li>{% if d.central %}<b>Dealbreaker (central):</b>{% else %}Dealbreaker (minor):{% endif %} {{ d.flag }}{% if d.quote %} <span class="muted">“{{ d.quote }}”</span>{% endif %}</li>{% endfor %}
       {% for f in a.red_flags %}<li>{{ f }}</li>{% endfor %}
     </ul>
-    {% if a.recruiter_questions %}<p style="margin:8px 0 0"><b>Ask the recruiter:</b></p><ol style="margin:0">{% for q in a.recruiter_questions %}<li>{{ q }}</li>{% endfor %}</ol>{% endif %}
+    {% if recruiter_questions %}<p style="margin:8px 0 0"><b>Ask the recruiter:</b></p><ol style="margin:0">{% for q in recruiter_questions %}<li>{{ q }}</li>{% endfor %}</ol>{% endif %}
     {% endif %}
 
     <h3 style="margin:14px 0 4px;font-size:15px">Career-direction value: {{ a.career_direction }}</h3>

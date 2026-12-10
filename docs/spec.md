@@ -102,7 +102,11 @@ The scoring pass reads the full posting as evidence for all 11 expectations, alo
 
 A job stays Skip when the known facts say so: a failed location or office-days check, a central dealbreaker, or a best case that is still below 6.5.
 
+Under **Show full assessment**, the owner can override any expectation rating or restore JOE's latest rating. An overridden row shows both ratings, and the assessment shows both totals. Job Match uses the owner's rating. Saving recalculates Job Match and the recommendation without a model call. Overrides persist when the same posting is re-evaluated. The owner can also override the evidence or limitation note independently of the rating. Clearing the note restores JOE's latest evidence. `[D047]` `[D048]`
+
 ## 8. Questions and answers `[D008] [D023] [D024] [D025] [D034]`
+
+Saved answers suppress matching questions when showing an assessment, including older assessments and failed re-evaluations. `[D047]`
 
 **Asked once** `[D034]`: on every outcome, JOE lists every question that could change the verdict in one go, most decisive first, **at most 5 per side**:
 

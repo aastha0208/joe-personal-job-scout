@@ -306,6 +306,64 @@ def test_answering_joes_questions(tmp_path):
     assert ">Would you relocate to Toronto?</div>" in page  # the unanswered one stays
 
 
+def test_rating_correction_recalculates_and_survives_reevaluation(tmp_path):
+    import re
+
+    c, llm = make_app(tmp_path, assess=EXPLORE_ASSESS)
+    page = c.post("/add", data={"posting": POSTING}, follow_redirects=True).get_data(as_text=True)
+    key = re.search(r'action="/job/([^"]+)/ratings"', page).group(1)
+    calls = len(llm.calls)
+    page = c.post(f"/job/{key}/ratings", data={"Learning velocity": "1"},
+                  follow_redirects=True).get_data(as_text=True)
+    assert ">Pursue</span>" in page and ">Your rating</span>" in page and "<b>8.5</b>/11" in page
+    assert "Your total 8.5/11" in page and "JOE's total 8.0/11" in page
+    assert "JOE's rating<br>0.5 · Partly meets" in page
+    assert len(llm.calls) == calls
+    page = c.post(f"/job/{key}/evaluate", follow_redirects=True).get_data(as_text=True)
+    assert ">Pursue</span>" in page and ">Your rating</span>" in page
+    page = c.post(f"/job/{key}/ratings", data={"Learning velocity": "joe"},
+                  follow_redirects=True).get_data(as_text=True)
+    assert ">Explore</span>" in page and ">Your rating</span>" not in page
+    assert "JOE's rating<br>" not in page
+
+
+def test_expectation_evidence_edit_survives_reevaluation_and_can_be_cleared(tmp_path):
+    import re
+
+    c, llm = make_app(tmp_path, assess=EXPLORE_ASSESS)
+    page = c.post("/add", data={"posting": POSTING}, follow_redirects=True).get_data(as_text=True)
+    key = re.search(r'action="/job/([^"]+)/ratings"', page).group(1)
+    calls = len(llm.calls)
+    field = "evidence_Building and creating"
+    evidence = "The PM owns the product launch."
+    page = c.post(f"/job/{key}/ratings", data={field: evidence},
+                  follow_redirects=True).get_data(as_text=True)
+    assert f">Your evidence:</span> {evidence}" in page
+    assert ">Explore</span>" in page and "<b>8.0</b>/11" in page
+    assert len(llm.calls) == calls
+
+    page = c.post(f"/job/{key}/evaluate", follow_redirects=True).get_data(as_text=True)
+    assert f">Your evidence:</span> {evidence}" in page
+    page = c.post(f"/job/{key}/ratings", data={field: ""},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Your evidence:" not in page and evidence not in page
+    assert "Posting: owns AI quality bars" in page
+
+
+def test_saved_answers_hide_stale_questions_without_reevaluation(tmp_path):
+    from joe.answers import save_answers
+
+    c, _ = make_app(tmp_path, assess=EXPLORE_ASSESS)
+    response = c.post("/add", data={"posting": POSTING})
+    url = response.location
+    save_answers(tmp_path / "answers.yaml", [("Did you own pricing inputs for AI products?", "Yes.")])
+
+    page = c.get(url).get_data(as_text=True)
+    assert ">Have you owned pricing inputs for an AI product?</div>" not in page
+    assert 'name="answer_0"' not in page
+    assert 'name="answer_1"' in page
+
+
 def test_saved_answers_replace_and_feed_tailoring(tmp_path):
     from joe.answers import load_answers, load_profile, save_answers
     from joe.tailor import tailor
@@ -603,7 +661,7 @@ def test_questions_asked_once():
 def test_prompt_asks_once_and_no_judgement_calls():
     from joe import prompts
     text = prompts.assess_system()
-    assert prompts.PROMPT_VERSION == "v2.3" and "asked once" in text and "Never ask the candidate to judge fit" in text
+    assert prompts.PROMPT_VERSION == "v2.4" and "asked once" in text and "Never ask the candidate to judge fit" in text
 
 
 def test_review_shows_now_and_proposed_side_by_side(tmp_path):

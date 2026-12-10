@@ -1,6 +1,6 @@
 """Prompts. Versioned so eval reports can say which prompt produced which numbers."""
 
-PROMPT_VERSION = "v2.3"  # D046: full posting as rubric evidence
+PROMPT_VERSION = "v2.4"  # D047: check saved answers before asking
 
 from pathlib import Path
 
@@ -52,6 +52,7 @@ TOOL_RULES = """# How to fill the output for this tool
 - `questions`: ALL the questions that would change the verdict, asked once, most decisive first; at most 5 per side. Leave a side empty when nothing there would change it.
   - candidate_side: only facts about the candidate's own experience, or their preferences, that they can answer from memory in a sentence ("Have you owned pricing for an AI product?", "Would you take a hybrid role in Halifax?"). Never ask the candidate to judge fit ("Can your 2 years count as 4+?", "Is X worth Y?"): make that call yourself from the profile and explain it in `rationale`.
   - role_side: what only the employer can answer (location eligibility, pay band, decision rights, team, scope).
+  - Before asking, check whether a saved answer already resolves the underlying uncertainty, including when it uses different terms. Use that answer in the assessment and suppress the question, including in recruiter_questions. Ask again only if the answer raised a distinct question.
   - Don't split one question into several, and don't ask what the profile, `clarifications` or the posting already answer.
 """
 
