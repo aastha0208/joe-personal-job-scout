@@ -45,6 +45,7 @@
   .linkbtn{background:none;border:none;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
   .inline{display:inline;margin:0}
   .err{background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:10px 14px;border-radius:8px;margin:12px 0}
+  .err[id]{scroll-margin-top:16px}
   .flag{background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:4px 10px;border-radius:6px;font-size:13px;margin-top:6px}
   .row{display:flex;gap:12px;flex-wrap:wrap;align-items:center} .grow{flex:1}
   .tabs a{margin-right:14px;color:var(--muted);text-decoration:none;font-size:14px} .tabs a.on{color:var(--ink);font-weight:600}
@@ -53,7 +54,21 @@
   .sbs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
   .sbs > div{white-space:pre-wrap;line-height:1.55;padding:10px 12px;border-radius:8px;border:1px solid var(--line)}
   .sbs .now{background:var(--bg)} .sbs .prop{background:var(--card)}
+  .sbs .prop form{white-space:normal}
+  .highlight-editor{min-height:90px;max-height:75vh;overflow:auto;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+  .highlight-editor[aria-readonly=true]{resize:none}
+  .change-editor .edit-again{margin-top:8px}
+  .change-editor .edit-again[hidden]{display:none}
+  .posting-matches{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);white-space:normal}
+  .posting-matches q{display:block;color:var(--ink);overflow-wrap:anywhere}
+  .refine-options{margin-top:8px}
+  .refine-options summary{cursor:pointer;font-size:13px;color:var(--muted)}
+  .refinement-version{margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+  .version-wording{white-space:pre-wrap;overflow-wrap:anywhere}
+  .local-findings{margin-top:8px}
+  .local-findings ul{margin:4px 0 0;padding-left:20px}
   .sbs .lbl{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;white-space:normal}
+  .review-field-heading{display:flex;justify-content:space-between;gap:8px}
   del.rm{background:#fde2e2;color:#8a1c1c;text-decoration:line-through} ins.add{background:#dcf5e3;color:#14532d;text-decoration:none}
   @media (max-width:720px){.sbs{grid-template-columns:minmax(0,1fr)}}
   .busy { margin-top:10px; padding:12px 14px; border-radius:8px; background:#fff7d6; border:1px solid #e8cf6a; }
@@ -98,11 +113,6 @@
   // Text boxes grow to show all their text (no scrolling inside a tiny box); drag the corner for more room.
   function fitBox(t) { t.style.height = "auto"; t.style.height = (t.scrollHeight + 2) + "px"; }
   document.querySelectorAll("textarea").forEach(t => { fitBox(t); t.addEventListener("input", () => fitBox(t)); });
-  // Typing your own version of a résumé change selects Edit for it, so the edit isn't silently ignored.
-  document.querySelectorAll("textarea[name^='text_']").forEach(t => t.addEventListener("input", () => {
-    const edit = document.querySelector(`input[name='action_${t.name.slice(5)}'][value='edit']`);
-    if (edit) edit.checked = true;
-  }));
   // Model calls take a while: disable the button and show a clear "still working" notice with a timer.
   document.querySelectorAll("form[data-busy]").forEach(f => f.addEventListener("submit", () => {
     f.querySelectorAll("button").forEach(b => b.disabled = true);

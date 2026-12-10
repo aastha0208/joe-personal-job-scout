@@ -32,6 +32,10 @@ class LLM(Protocol):
     def structured(self, system: str, user: str, schema: type[T], name: str) -> T: ...
 
 
+class OutputTruncated(RuntimeError):
+    """The model hit its output limit before completing the response."""
+
+
 class AnthropicLLM:
     def __init__(self, model: str = DEFAULT_MODEL, use_cache: bool = True):
         import anthropic  # imported lazily so tests don't need it
@@ -74,7 +78,7 @@ class AnthropicLLM:
             output_config={"format": fmt},
         )
         if resp.stop_reason == "max_tokens":
-            raise RuntimeError(f"{name}: the answer was too long and got cut off; try again")
+            raise OutputTruncated(f"{name}: the answer was too long and got cut off; try again")
         if resp.stop_reason == "refusal":
             raise RuntimeError(f"{name}: the model stopped part-way and declined to finish; nothing was saved. "
                                "Try again; if it repeats, the posting text may contain something it won't process")

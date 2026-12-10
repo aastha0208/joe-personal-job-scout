@@ -2,9 +2,9 @@
 {% block body %}
 <h1>Add a job</h1>
 <div class="muted">For roles the finder can't reach: custom career portals, recruiter emails, LinkedIn. JOE reads the company and title from the text.</div>
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
 <form method="post" class="card" data-busy="Evaluating with JOE. This usually takes 30–90 seconds.">{{ csrf_field }}
   <label>Full job description</label><textarea name="posting" style="min-height:320px" placeholder="Paste the whole posting here">{{ form.get('posting','') }}</textarea>
+  {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
   <div class="row" style="margin-top:12px"><span class="grow muted">JOE will say Pursue, Explore or Skip.</span><button>Evaluate</button></div>
 </form>
 {% endblock %}

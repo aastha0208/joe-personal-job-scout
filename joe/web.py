@@ -6,32 +6,41 @@ except the calls to Claude and to public job boards.
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 import os
-import sys
 import re
 import secrets as pysecrets
 import threading
 import time
+from itertools import count
 from pathlib import Path
 
-from flask import Flask, abort, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from .answers import load_answers, load_profile, save_answers
+from .cover_letter import (
+    MAX_LETTER_CHARS, WORD_MIMETYPE, clean_letter, draft_cover_letter, letter_as_word, read_letter_upload,
+)
 from .evaluate import evaluate, is_repeat_question
 from .finder.pipeline import FinderConfig, run as run_finder, write_digest
 from .finder.dedupe import UNKNOWN, find_same, guess_company, guess_title
 from .finder.store import PLACES, STATUSES, Store
+from .grammar import grammar_findings
 
 # How outcomes read to the owner (D021). Stored values stay APPLY / EXPLORE / SKIP.
 OUTCOME_LABELS = {"APPLY": "Pursue", "EXPLORE": "Explore", "SKIP": "Skip"}
 PLACE_LABELS = {"new": "New", "pursue": "Pursue", "explore": "Explore", "skip": "Skip", "applied": "Applied"}
 PLACE_BADGE = {"pursue": "APPLY", "explore": "EXPLORE", "skip": "SKIP", "applied": "APPLY", "new": ""}
-from .llm import LLM, AnthropicLLM
+from .llm import LLM, AnthropicLLM, OutputTruncated
 from .models import Profile
 from .rules import expectation_points
-from .resume import list_resumes, rank_resumes, read_resume
-from .tailor import apply_review, render_package, split_title, tailor
-from .docx_export import apply_changes, to_pdf
+from .resume import count_words, list_resumes, rank_resumes, read_resume, resume_export_stem
+from .tailor import (
+    analyze_coverage, apply_review, concise_findings, coverage_items, coverage_kind_label, coverage_signature,
+    posting_matches, refine_change, refinement_history, render_package, requested_posting_phrases, review_wording,
+    split_title, tailor,
+)
+from .docx_export import apply_changes
 from .untrusted import suspicious_instructions
 
 PRIVATE = Path("data/private")
@@ -84,6 +93,18 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:60]
 
 
+def new_export_folder(root: Path, company: str, title: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    stem = f"{time.strftime('%Y-%m-%d')}-{_slug(company)}-{_slug(title)}"
+    for version in count(1):
+        folder = root / (stem if version == 1 else f"{stem}-{version}")
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        return folder
+
+
 def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | None = None,
                db_path: str = str(PRIVATE / "jobs.sqlite"), resumes_dir: str = str(PRIVATE / "resumes"),
                finder_config: str = str(PRIVATE / "finder.yaml"), exports_dir: str = str(PRIVATE / "applications"),
@@ -133,6 +154,13 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
     def profile() -> Profile:
         return load_profile(profile_path, answers_path)  # with saved answers to JOE's questions (D023)
 
+    def target_resume_name(row) -> str:
+        try:
+            candidate = Profile.load(profile_path).name
+        except (OSError, ValueError):
+            candidate = "Resume"
+        return resume_export_stem(candidate, row["company"], row["title"]) + ".docx"
+
     def job_or_404(key: str):
         row = store.get(key)
         if row is None:
@@ -142,6 +170,20 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
     @app.template_filter("fromjson")
     def fromjson(s):
         return json.loads(s) if s else None
+
+    app.add_template_filter(posting_matches)
+    app.add_template_filter(coverage_items)
+    app.add_template_filter(coverage_kind_label)
+    app.add_template_filter(refinement_history)
+    app.add_template_filter(review_wording)
+
+    @app.template_filter("word_count")
+    def word_count(text: str) -> str:
+        count = count_words(text)
+        return f"{count} {'word' if count == 1 else 'words'}"
+
+    def draft_version(draft: str) -> str:
+        return sha256(draft.encode("utf-8")).hexdigest()
 
     @app.template_filter("diffwords")
     def diffwords(pair):
@@ -254,10 +296,14 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         key = store.add_manual(company, title, "", "", f["posting"])
         err = run_eval(key)
         if err:
-            return redirect(url_for("job", key=key, error=err))
+            return job_error(key, "assessment", err)
         return redirect(url_for("job", key=key))
 
     # ---------- one job ----------
+    def job_error(key, location, message, **params):
+        return redirect(url_for("job", key=key, error=message, error_at=location,
+                                _anchor=f"error-{location}", **params))
+
     @app.get("/job/<path:key>")
     def job(key):
         row = job_or_404(key)
@@ -284,7 +330,17 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         active_resumes = [p for p in resumes if p.name not in archived]
         ranked = (rank_resumes(row["posting"] or "", row["company"], active_resumes, reqs)
                   if row["posting"] else [])
-        return render_template("job.html", j=row, suspicious=suspicious_instructions(row["posting"] or ""), ev=ev, tailoring=fromjson(row["tailoring"]),
+        tailoring = fromjson(row["tailoring"])
+        coverage_stale = bool(tailoring and tailoring.get("coverage_signature") != coverage_signature(
+            row["posting"] or "", row["resume_file"], tailoring
+        ))
+        return render_template("job.html", j=row, suspicious=suspicious_instructions(row["posting"] or ""), ev=ev, tailoring=tailoring,
+                               cover_letter=fromjson(row["cover_letter"]) or {},
+                               cover_letter_version=draft_version(row["cover_letter"] or ""),
+                               cover_letter_notice=request.args.get("cover_letter_notice"),
+                               coverage_stale=coverage_stale, coverage_updated=request.args.get("coverage_updated") == "1",
+                               target_resume_name=target_resume_name(row) if tailoring and (row["resume_file"] or "").lower().endswith(".docx") else None,
+                               draft_version=draft_version(row["tailoring"]) if row["tailoring"] else None,
                                approved=fromjson(row["approved"]), ranked=ranked,
                                active_resumes=active_resumes, archived_resumes=[p for p in resumes if p.name in archived],
                                undo_archive=undo_archive if undo_archive in archived else None,
@@ -292,9 +348,62 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
                                recruiter_questions=recruiter_questions,
                                profile_answers_saved=request.args.get("profile_answers_saved") == "1",
                                role_answers_saved=request.args.get("role_answers_saved") == "1",
-                               folder_path=_folder_path(row), folder_opened=bool(request.args.get("folder_opened")),
+                               folder_path=_folder_path(row),
                                apply_url=safe_url(row["url"]),
-                               error=request.args.get("error"), notice=request.args.get("notice"))
+                               error=request.args.get("error"), error_at=request.args.get("error_at", "assessment"),
+                               notice=request.args.get("notice"))
+
+    @app.post("/job/<path:key>/cover-letter")
+    def save_job_cover_letter(key):
+        row = job_or_404(key)
+        previous = row["cover_letter"]
+        letter = fromjson(previous) or {}
+        action = request.form.get("action")
+        locations = {"upload": "cover-letter-base", "draft": "cover-letter-draft", "save": "cover-letter-editor"}
+        if action not in locations:
+            abort(400)
+        location = locations[action]
+        if request.form.get("cover_letter_version") != draft_version(previous or ""):
+            return job_error(key, "cover-letter", "The cover letter changed. Review the current version and try again.")
+        if action == "upload":
+            try:
+                name, base = read_letter_upload(request.files.get("file"))
+            except ValueError as exc:
+                return job_error(key, location, str(exc))
+            letter.update(base_name=name, base=base)
+            notice = "Base letter saved."
+        elif action == "draft":
+            if not letter.get("base") or not row["posting"]:
+                return job_error(key, location, "Add a base letter and job description before drafting.")
+            source = next((p for p in list_resumes(resumes_dir) if p.name == row["resume_file"]), None)
+            try:
+                text, flags = draft_cover_letter(row["company"], row["title"], row["posting"], letter["base"],
+                                                 read_resume(source) if source else "", profile(), get_llm())
+            except Exception as exc:
+                return job_error(key, location, f"Cover letter drafting failed: {exc}")
+            letter.update(draft=text, flags=flags)
+            notice = "Draft ready to review."
+        else:
+            text = clean_letter(request.form.get("text", ""))
+            if not letter.get("draft") or not text or len(text) > MAX_LETTER_CHARS:
+                return job_error(key, location, "Save a draft containing 1 to 15,000 characters.")
+            letter.update(draft=text, saved=text)
+            notice = "Cover letter saved."
+        if not store.save_cover_letter(row, letter):
+            return job_error(key, "cover-letter", "The job or cover letter changed. Review the current version and try again.")
+        return redirect(url_for("job", key=key, cover_letter_notice=notice, _anchor="cover-letter"))
+
+    @app.get("/job/<path:key>/cover-letter/word")
+    def download_cover_letter(key):
+        row = job_or_404(key)
+        letter = fromjson(row["cover_letter"]) or {}
+        if not letter.get("saved"):
+            return job_error(key, "cover-letter-editor", "Save the cover letter before downloading Word.")
+        filename = target_resume_name(row).removesuffix(".docx") + "_Cover_Letter.docx"
+        response = send_file(letter_as_word(letter["saved"]), mimetype=WORD_MIMETYPE,
+                             as_attachment=True, download_name=filename)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/job/<path:key>/resume")
     def add_resume(key):
@@ -304,7 +413,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         try:
             name = save_resume_upload(f, Path(resumes_dir))
         except ValueError as exc:
-            return redirect(url_for("job", key=key, error=str(exc)) + "#tailor")
+            return job_error(key, "tailor", str(exc))
         store.db.execute("UPDATE jobs SET resume_file=? WHERE key=?", (name, key))
         store.db.commit()
         return redirect(url_for("job", key=key, notice=f"Added {name}. It's selected below and available for every role.")
@@ -316,7 +425,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         name = request.form.get("resume")
         action = request.form.get("action")
         if name not in {p.name for p in list_resumes(resumes_dir)} or action not in ("archive", "restore"):
-            abort(400)
+            return job_error(key, "tailor", "Choose a résumé from the current list and try again.")
         with store.db:
             if action == "archive":
                 store.db.execute("INSERT OR IGNORE INTO archived_resumes (name) VALUES (?)", (name,))
@@ -334,8 +443,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         job_or_404(key)
         url = request.form.get("url", "").strip()
         if not safe_url(url):
-            return redirect(url_for("job", key=key, error="Paste the full link to the job posting, starting with https://")
-                            + "#apply")
+            return job_error(key, "apply", "Paste the full link to the job posting, starting with https://")
         store.set_url(key, url)
         return redirect(url_for("job", key=key) + "#apply")
 
@@ -352,7 +460,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         job_or_404(key)
         text = request.form.get("posting", "")
         if len(text.strip()) < 200:
-            return redirect(url_for("job", key=key, error="Paste the full posting (at least a few paragraphs)."))
+            return job_error(key, "job-description", "Paste the full posting (at least a few paragraphs).")
         store.set_posting(key, text)
         return redirect(url_for("job", key=key, description_saved=1, notice="Saved the job description.") + "#job-description")
 
@@ -374,7 +482,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
     @app.post("/job/<path:key>/evaluate")
     def evaluate_job(key):
         err = run_eval(key)
-        return redirect(url_for("job", key=key, error=err) if err else url_for("job", key=key))
+        return job_error(key, "assessment", err) if err else redirect(url_for("job", key=key))
 
     @app.post("/job/<path:key>/ratings")
     def save_ratings(key):
@@ -382,7 +490,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         ev = fromjson(row["evaluation"]) or {}
         expectations = (ev.get("assessment") or {}).get("expectations") or []
         if not expectations or any("rating" not in e for e in expectations):
-            return redirect(url_for("job", key=key, error="Evaluate this role with the current rubric first."))
+            return job_error(key, "assessment", "Evaluate this role with the current rubric first.")
         choices = {"0": 0, "0.5": 0.5, "1": 1, "unknown": None}
         ratings = {}
         evidence = {}
@@ -391,15 +499,15 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
             value = request.form.get(name, "joe")
             if value != "joe":
                 if value not in choices:
-                    abort(400)
+                    return job_error(key, "expectation-ratings", "Choose a valid expectation rating.")
                 ratings[name] = choices[value]
             note = request.form.get(f"evidence_{name}", "").strip()
             if len(note) > 2000:
-                abort(400, "Expectation evidence must be 2000 characters or fewer.")
+                return job_error(key, "expectation-ratings", "Expectation evidence must be 2000 characters or fewer.")
             if note:
                 evidence[name] = note
         if not store.save_expectation_overrides(key, row["evaluation"], ratings, evidence):
-            return redirect(url_for("job", key=key, error="The assessment changed. Review the latest ratings and try again."))
+            return job_error(key, "assessment", "The assessment changed. Review the latest ratings and try again.")
         return redirect(url_for("job", key=key, notice="Saved your expectation edits.") + "#expectation-ratings")
 
     @app.get("/profile/answers.yaml")
@@ -429,13 +537,13 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         n_mine = len(save_answers(answers_path, mine, job=key))
         n_company = store.save_role_answers(key, company)
         if not n_mine and not n_company:
-            return redirect(url_for("job", key=key, error="Type at least one answer first."))
+            return job_error(key, "answers", "Type at least one answer first.")
         saved = " and ".join(x for x in (f"{n_mine} answer(s) about you to your profile" if n_mine else "",
                                          f"{n_company} about the company with this job" if n_company else "") if x)
         err = run_eval(key)
         links = {"profile_answers_saved": 1 if n_mine else None, "role_answers_saved": 1 if n_company else None}
         if err:
-            return redirect(url_for("job", key=key, error=f"Saved {saved}, but {err[0].lower()}{err[1:]}", **links))
+            return job_error(key, "answers", f"Saved {saved}, but {err[0].lower()}{err[1:]}", **links)
         return redirect(url_for("job", key=key, notice=f"Saved {saved}; JOE re-evaluated with them.", **links))
 
     @app.post("/job/<path:key>/decide")
@@ -443,7 +551,7 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         job_or_404(key)
         decision = request.form.get("decision", "").upper()
         if decision not in ("APPLY", "EXPLORE", "SKIP"):
-            abort(400)
+            return job_error(key, "decision", "Choose Pursue, Explore, or Skip.")
         store.record_decision(key, decision, request.form.get("note", "").strip())
         return redirect(url_for("job", key=key))
 
@@ -453,15 +561,13 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         files = {p.name: p for p in list_resumes(resumes_dir)}
         name = request.form.get("resume")
         if not row["posting"]:
-            return redirect(url_for("job", key=key, error="Add the job description first."))
+            return job_error(key, "job-description", "Add the job description first.")
         if name == "__add__":
-            return redirect(url_for("job", key=key, error="Choose a résumé to start from, or add one with “+ Add a résumé”.")
-                            + "#tailor")
+            return job_error(key, "tailor", "Choose a résumé to start from, or add one with “+ Add a résumé”.")
         if name not in files:
-            return redirect(url_for("job", key=key, error=f"Put your résumés (.docx, .md or .txt) in {resumes_dir}."))
+            return job_error(key, "tailor", "Choose an available résumé or use “+ Add a résumé”.")
         if store.db.execute("SELECT 1 FROM archived_resumes WHERE name=?", (name,)).fetchone():
-            return redirect(url_for("job", key=key, error="Restore this résumé before using it for a new draft.")
-                            + "#tailor")
+            return job_error(key, "tailor", "Restore this résumé before using it for a new draft.")
         ev = fromjson(row["evaluation"])
         summary = ""
         if ev:
@@ -470,49 +576,169 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
                        "\n".join(f"- [{r['status']}] {r['text']}" for r in ev["requirements"]))
         try:
             t = tailor(row["posting"], read_resume(files[name]), profile(), get_llm(), summary)
+        except OutputTruncated:
+            return job_error(key, "tailor", "The AI draft was cut off. You can choose a shorter starting résumé or try drafting again.")
         except Exception as exc:
-            return redirect(url_for("job", key=key, error=f"Tailoring failed: {type(exc).__name__}: {exc}"))
+            return job_error(key, "tailor", f"Tailoring failed: {type(exc).__name__}: {exc}")
+        t["coverage_signature"] = coverage_signature(row["posting"], name, t)
+        t["coverage_posting"] = draft_version(row["posting"])
         store.save_tailoring(key, name, t)
         return redirect(url_for("job", key=key) + "#review")
+
+    @app.post("/job/<path:key>/coverage")
+    def refresh_coverage(key):
+        row = job_or_404(key)
+        draft = row["tailoring"]
+        if not draft:
+            return job_error(key, "tailor", "Draft tailored changes before analyzing coverage.")
+        if request.form.get("draft_version") != draft_version(draft):
+            return job_error(key, "coverage", "The draft changed. Review the current wording before analyzing coverage.")
+        if not row["posting"]:
+            return job_error(key, "coverage", "Add the job description before analyzing coverage.")
+        source = next((p for p in list_resumes(resumes_dir) if p.name == row["resume_file"]), None)
+        if source is None:
+            return job_error(key, "coverage", "The starting résumé is missing. Add it back before analyzing coverage.")
+        tailoring = fromjson(draft)
+        try:
+            tailoring["coverage"] = analyze_coverage(row["posting"], read_resume(source), tailoring)
+        except Exception as exc:
+            return job_error(key, "coverage", f"Coverage analysis failed: {exc}")
+        tailoring["coverage_signature"] = coverage_signature(row["posting"], row["resume_file"], tailoring)
+        tailoring["coverage_posting"] = draft_version(row["posting"])
+        tailoring["coverage_method"] = "local"
+        if not store.save_tailoring_review(row, tailoring):
+            return job_error(key, "coverage", "The posting or draft changed during analysis. Review the latest version and try again.")
+        return redirect(url_for("job", key=key, coverage_updated=1, _anchor="coverage"))
+
+    @app.post("/job/<path:key>/review/<int:change_id>/<check>")
+    def check_change(key, change_id, check):
+        if check not in ("grammar", "concise", "matches"):
+            abort(404)
+        row = job_or_404(key)
+        draft = fromjson(row["tailoring"]) or {}
+        change = next((c for c in draft.get("changes", []) if c["id"] == change_id), None)
+        if change is None:
+            abort(404)
+        wording = request.form.get("text", "")
+        if len(wording) > 15000:
+            return jsonify(error="Check a shorter section of wording."), 400
+        if check == "matches":
+            return jsonify(matches=posting_matches(row["posting"] or "", wording))
+        if check == "concise":
+            refinement = change.get("refinement") or {}
+            selected = refinement.get("phrases", []) + change.get("mirrored_phrases", [])
+            return jsonify(findings=concise_findings(row["posting"] or "", wording, selected))
+        return jsonify(findings=grammar_findings(
+            wording, change["original"], row["posting"] or "",
+            check_tense=change["section"] in ("profile", "role_summary", "bullet"),
+        ))
+
+    @app.post("/job/<path:key>/review/<int:change_id>")
+    def save_change_review(key, change_id):
+        row = job_or_404(key)
+        draft = row["tailoring"]
+        if not draft or request.form.get("draft_version") != draft_version(draft):
+            return job_error(key, "review" if draft else "tailor", "The draft changed. Review the latest version and try again.")
+        tailoring = fromjson(draft)
+        change = next((c for c in tailoring["changes"] if c["id"] == change_id), None)
+        action = request.form.get("action")
+        restoring = "restore_version" in request.form
+        if change is None or (not restoring and action not in ("accept", "edit", "refine", "keep")):
+            abort(400)
+        refinement = change.get("refinement")
+        if refinement and "refinement_history" not in change:
+            change["refinement_history"] = refinement_history(change)
+        if restoring:
+            versions = refinement_history(change)
+            index = request.form.get("restore_version", type=int)
+            if len(versions) < 2 or index is None or not 0 <= index < len(versions):
+                return job_error(key, f"change-{change_id}", "Choose a version from the current history and try again.")
+            change["refinement"] = {**versions[index], "restored": True}
+        elif action == "refine":
+            wording = request.form.get("text", "").strip()
+            posting = row["posting"] or ""
+            try:
+                phrases = requested_posting_phrases(posting, request.form.get("posting_phrases", ""))
+            except ValueError as exc:
+                return job_error(key, f"refine-{change_id}", str(exc))
+            source = next((p for p in list_resumes(resumes_dir) if p.name == row["resume_file"]), None)
+            if source is None:
+                return job_error(key, f"refine-{change_id}", "The starting résumé is missing. Add it back to refine this wording.")
+            try:
+                refined = refine_change(
+                    posting, read_resume(source), profile(), get_llm(), change, wording, phrases,
+                )
+            except Exception as exc:
+                return job_error(key, f"refine-{change_id}", str(exc))
+            change["refinement_history"] = [*refinement_history(change), refined]
+            change["refinement"] = refined
+        elif action == "keep":
+            change.pop("refinement", None)
+        else:
+            if refinement:
+                change.update(proposed=refinement["proposed"], flags=refinement["flags"],
+                              mirrored_phrases=refinement["phrases"])
+            text = request.form.get("text", "").strip() if action == "edit" else change["proposed"]
+            if not text and change["original"]:
+                return job_error(key, f"change-{change_id}", "Enter the wording you want to keep.")
+            change["review"] = {"action": action, "text": text}
+            change.pop("refinement", None)
+        if not store.save_tailoring_review(row, tailoring):
+            return job_error(key, "review", "The draft changed. Review the latest version and try again.")
+        return redirect(url_for("job", key=key, _anchor=f"change-{change_id}"))
 
     @app.post("/job/<path:key>/approve")
     def approve(key):
         row = job_or_404(key)
         t = fromjson(row["tailoring"])
         if not t:
-            abort(400)
-        decisions = {}
-        for ch in t["changes"]:
-            i = ch["id"]
-            decisions[i] = {"action": request.form.get(f"action_{i}", "reject"), "text": request.form.get(f"text_{i}", "")}
+            return job_error(key, "tailor", "Draft tailored changes before exporting.")
+        if "draft_version" in request.form:
+            if request.form["draft_version"] != draft_version(row["tailoring"]) or any(
+                "review" not in c or "refinement" in c for c in t["changes"]
+            ):
+                return job_error(key, "export", "Save each change in the latest draft before exporting.")
+            decisions = {c["id"]: c["review"] for c in t["changes"]}
+        else:
+            # Accept submissions from review forms opened before the review workflow changed.
+            decisions = {c["id"]: {"action": request.form.get(f"action_{c['id']}", "reject"),
+                                   "text": request.form.get(f"text_{c['id']}", "")} for c in t["changes"]}
         approved = apply_review(t, decisions)
-        out = Path(exports_dir) / f"{time.strftime('%Y-%m-%d')}-{_slug(row['company'])}-{_slug(row['title'])}"
-        out.mkdir(parents=True, exist_ok=True)
-        ev = fromjson(row["evaluation"])
-        (out / "resume-changes.md").write_text(render_package(dict(row), approved, ev), encoding="utf-8")
-        (out / "posting.txt").write_text(row["posting"] or "", encoding="utf-8")
-        if ev:
-            ev = {k: v for k, v in ev.items() if k != "_posting"}
-            (out / "joe-evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
-        approved["export"] = build_resume_files(row, approved, out)
+        if "draft_version" in request.form:
+            approved["coverage_stale"] = t.get("coverage_signature") != coverage_signature(
+                row["posting"] or "", row["resume_file"], t
+            )
+            headline = next((c["after"] for c in approved["changes"] if c["section"] == "headline"), "")
+            approved["headline"] = headline
+            if headline:
+                approved["title_used"] = headline
+        try:
+            out = new_export_folder(Path(exports_dir), row["company"], row["title"])
+            ev = fromjson(row["evaluation"])
+            (out / "resume-changes.md").write_text(render_package(dict(row), approved, ev), encoding="utf-8")
+            (out / "posting.txt").write_text(row["posting"] or "", encoding="utf-8")
+            if ev:
+                ev = {k: v for k, v in ev.items() if k != "_posting"}
+                (out / "joe-evaluation.json").write_text(json.dumps(ev, indent=1), encoding="utf-8")
+            approved["export"] = build_resume_files(row, approved, out)
+        except OSError:
+            return job_error(key, "export", "Could not write the export. Check that the folder is available and the files are closed, then try again.")
         store.save_approval(key, approved, str(out))
         return redirect(url_for("job", key=key) + "#approved")
 
     def build_resume_files(row, approved, out: Path) -> dict:
-        """Tailored .docx from the starting résumé, plus a PDF when Word (or LibreOffice) is available."""
+        """Tailored .docx from the starting résumé for final manual review."""
         src = Path(resumes_dir) / (row["resume_file"] or "")
         if src.suffix.lower() != ".docx" or not src.is_file():
-            return {"docx": None, "pdf": None, "message": "The starting résumé isn't a Word file, so only the text changes were exported."}
-        approved["headline"] = split_title(approved["title_used"])[0]
-        prefix = src.stem.rsplit("_", 1)[0] + "_" if "_" in src.stem else src.stem + "_"
-        name = prefix + re.sub(r"[^A-Za-z0-9]", "", row["company"].title()) + ".docx"
+            return {"docx": None, "message": "The starting résumé isn't a Word file, so only the text changes were exported."}
+        approved.setdefault("headline", split_title(approved["title_used"])[0])
+        name = target_resume_name(row)
         dest = out / name
         try:
             report = apply_changes(src, dest, approved)
         except PermissionError:
-            return {"docx": None, "pdf": None, "message": f"Couldn't write {name}: close it in Word and approve again."}
-        pdf, msg = to_pdf(dest)
-        report.update(docx=dest.name, pdf=pdf.name if pdf else None, message=msg)
+            return {"docx": None, "message": f"Couldn't write {name}: close it in Word and approve again."}
+        report["docx"] = dest.name
         return report
 
     # ---------- open the exported package ----------
@@ -540,19 +766,6 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
             abort(404)
         download = request.args.get("download") == "1" or suffix == ".docx"  # browsers can't show Word files
         return send_file(f, mimetype=EXPORT_TYPES[suffix], as_attachment=download, download_name=name)
-
-    @app.post("/job/<path:key>/open-folder")
-    def open_folder(key):
-        folder = export_folder(job_or_404(key))
-        if sys.platform.startswith("win"):
-            os.startfile(folder)  # opens File Explorer on this PC
-        elif sys.platform == "darwin":
-            import subprocess; subprocess.Popen(["open", str(folder)])
-        else:
-            abort(501, f"Open this folder yourself: {folder}")
-        # Windows won't let a background program bring a window to the front, so the folder often opens
-        # behind the browser. Say so, and show the path to paste into an upload dialog.
-        return redirect(url_for("job", key=key, folder_opened=1) + "#approved")
 
     @app.post("/job/<path:key>/applied")
     def applied(key):

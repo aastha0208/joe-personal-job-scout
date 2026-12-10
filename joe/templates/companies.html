@@ -6,7 +6,6 @@
 {% if notice %}<div class="flag row" style="margin:10px 0;font-size:14px"><span class="grow">{{ notice }}</span>
   {% if undo_company %}<form method="post" action="{{ url_for('follow_company') }}" class="inline">{{ csrf_field }}<input type="hidden" name="name" value="{{ undo_company }}"><input type="hidden" name="on" value="1"><input type="hidden" name="from" value="companies"><button class="linkbtn">Undo</button></form>{% endif %}
 </div>{% endif %}
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
 
 {% macro company_row(c) %}
 <div class="row" style="padding:10px 0;border-top:1px solid var(--line, #e5e5e5)">
@@ -34,6 +33,7 @@
 
 <div class="card">
   <h2 style="margin:0 0 4px">Follow a company</h2>
+  {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
   <div class="muted" style="margin-bottom:8px">Open the company's careers page, click into any job, and paste that job's link (or the link its Apply button goes to). Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Recruitee and Workable work.</div>
   <form method="post" class="row" style="align-items:flex-end;flex-wrap:wrap">{{ csrf_field }}
     <div style="flex:1;min-width:160px"><label>Company name</label><input type="text" name="name" value="{{ form.get('name','') }}" placeholder="Northwind"></div>

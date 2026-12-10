@@ -81,8 +81,8 @@ Everything runs in one local web app (`joe serve`):
 | **Evaluate** | AI reads the posting and scores it on the candidate's own rubric (11 expectations rated 1, 0.5, 0, or Unknown, plus attainability, direction, and dealbreakers). **Code** runs the hard checks and turns the scores into a tier and Pursue / Explore / Skip. JOE lists what it couldn't tell; answers are remembered. | AI scores, code decides |
 | **Decide** | You confirm or override JOE's call, with a note. Disagreements become eval labels. | **You** |
 | **Tailor** | The starting résumé that covers the most requirements is suggested; AI drafts changes using your tailoring rules. | AI drafts |
-| **Review** | Now and Proposed side by side; accept, edit or reject each change. Code flags invented numbers and anything on your do-not-claim list. | **You** |
-| **Export and apply** | Approved changes are written into a copy of your Word résumé (layout kept) and saved as PDF. **Apply** opens the company's posting and names the file to upload; you submit. | **You** |
+| **Review** | Now and editable Proposed text side by side. Save JOE's wording or edit it first. Code flags invented numbers and anything on your do-not-claim list. | **You** |
+| **Export and apply** | Download a copy of your Word résumé with approved changes and its layout intact. Make your final edits in Word, then submit your reviewed résumé on the company’s site. | **You** |
 
 Which steps use AI, what each sends, and what it costs: [`docs/architecture.md`](docs/architecture.md).
 

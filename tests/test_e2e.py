@@ -93,6 +93,36 @@ def test_full_flow(tmp_path):
     assert b"Applied (1)" in c.get("/").data
 
 
+def test_truncated_tailoring_keeps_previous_draft(tmp_path, monkeypatch):
+    from joe.llm import OutputTruncated
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    endpoint = f"/job/{key}/tailor"
+    c.post(endpoint, data={"resume": "Sam_base.md"})
+    store = Store(tmp_path / "j.sqlite")
+    previous = store.get(key)["tailoring"]
+    assert previous
+
+    calls = []
+
+    def truncate(system, user, schema, name):
+        calls.append(name)
+        assert "at most 12 high-impact edits" in system
+        assert "one short phrase per distinct requirement" in system
+        raise OutputTruncated("Simulated output limit")
+
+    monkeypatch.setattr(llm, "structured", truncate)
+    page = c.post(endpoint, data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    assert "The AI draft was cut off" in page and "Review each change" in page
+    assert 'id="error-tailor" role="alert"' in page
+    assert page.index('id="tailor"') < page.index('id="error-tailor"') < page.index('id="review"')
+    assert calls == ["resume_tailoring"]
+    assert store.get(key)["tailoring"] == previous
+
+
 def test_theme_toggle_is_in_shared_header(tmp_path):
     c, _ = make_app(tmp_path)
     for url in ("/", "/add", "/companies"):
@@ -545,23 +575,27 @@ def test_not_sure_is_not_an_answer(tmp_path):
     assert s.role_answers(j.key) == {"Remote?": "Halifax"}  # older 'not sure' answers stop counting too
 
 
-def test_open_folder_says_where_it_went(tmp_path, monkeypatch):
-    """Windows opens the folder behind the browser; the page says so and shows the path to copy."""
-    import os
-    import sys
-    opened = []
-    monkeypatch.setattr(sys, "platform", "win32")
-    monkeypatch.setattr(os, "startfile", lambda p: opened.append(p), raising=False)
+def test_reexport_preserves_previous_export_folder(tmp_path):
+    from pathlib import Path
+
+    from joe.finder.store import Store
+
     c, _ = make_app(tmp_path)
     c.post("/add", data={"posting": POSTING})
     key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
     c.post(f"/job/{key}/decide", data={"decision": "APPLY"})
     c.post(f"/job/{key}/tailor", data={"resume": "Sam_base.md"})
     page = c.post(f"/job/{key}/approve", data={"action_0": "accept"}, follow_redirects=True).get_data(as_text=True)
-    folder = str(next((tmp_path / "out").iterdir()).resolve())
-    assert f'<code id="fpath"' in page and folder in page and "Copy path" in page and "behind this browser" not in page
-    page = c.post(f"/job/{key}/open-folder", follow_redirects=True).get_data(as_text=True)
-    assert [str(p) for p in opened] == [folder] and "behind this browser window" in page
+    store = Store(tmp_path / "j.sqlite")
+    first = Path(store.get(key)["export_dir"])
+    first_changes = (first / "resume-changes.md").read_bytes()
+    page = c.post(f"/job/{key}/approve", data={"action_0": "edit", "text_0": "Product Lead"},
+                  follow_redirects=True).get_data(as_text=True)
+    second = Path(store.get(key)["export_dir"])
+    assert first != second and first.parent == second.parent
+    assert (first / "resume-changes.md").read_bytes() == first_changes
+    assert "Product Lead" in (second / "resume-changes.md").read_text(encoding="utf-8")
+    assert str(second) in page and "Copy path" in page and "Open folder" not in page
 
 
 def _approved_job(tmp_path):
@@ -601,8 +635,7 @@ def test_untrusted_posting_links_are_not_rendered(tmp_path):
     assert "javascript:" not in page and 'name="url"' in page  # treated as "no link yet"
 
 
-def test_apply_step_names_the_tailored_file(tmp_path):
-    """With a Word résumé the step names the exact file and its full path to paste into the upload dialog."""
+def test_word_download_and_copy_path_stay_in_approved_step(tmp_path):
     c, key = _approved_job(tmp_path)
     from joe.finder.store import Store
     s = Store(tmp_path / "j.sqlite")
@@ -611,21 +644,135 @@ def test_apply_step_names_the_tailored_file(tmp_path):
     approved["export"] = {"docx": "Sam_Northwind.docx", "pdf": "Sam_Northwind.pdf"}
     s.db.execute("UPDATE jobs SET approved=? WHERE key=?", (json.dumps(approved), key)); s.db.commit()
     page = c.get(f"/job/{key}").get_data(as_text=True)
-    assert "Upload this résumé:</b> <code>Sam_Northwind.pdf</code>" in page
-    folder = str(next((tmp_path / "out").iterdir()).resolve())
-    assert folder + "\\Sam_Northwind.pdf</code>" in page
+    approved_step, apply_step = page.split('id="apply"', 1)
+    assert "Sam_Northwind.docx" in approved_step and "Download Word" in approved_step and "Copy path" in approved_step
+    assert "Sam_Northwind.docx" not in apply_step and "Copy path" not in apply_step
+    assert "Sam_Northwind.pdf" not in page and "Preview PDF" not in page and "Download PDF" not in page
 
 
-def test_review_boxes_grow_and_typing_selects_edit(tmp_path):
-    """Edit boxes show all their text (auto-grow) and typing in one selects Edit, so edits aren't lost."""
+def test_word_export_uses_target_company_and_role(tmp_path):
+    from pathlib import Path
+
+    from joe.finder.store import Store
+
+    c, _ = make_app(tmp_path)
+    store = Store(tmp_path / "j.sqlite")
+    key = store.add_manual("Northwind Analytics", "Product Manager", "", "", POSTING)
+    store.record_decision(key, "APPLY")
+    source = tmp_path / "resumes" / "Sam_Rivera_OtherCompany_Sr_PM.docx"
+    with zipfile.ZipFile(source, "w") as word:
+        word.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                      '<w:body><w:p><w:r><w:t>Senior Product Manager</w:t></w:r></w:p></w:body></w:document>')
+    source_bytes = source.read_bytes()
+
+    job = f"/job/{key}"
+    draft = c.post(f"{job}/tailor", data={"resume": source.name}, follow_redirects=True).get_data(as_text=True)
+    target = "Sam_Rivera_Northwind_Analytics_PM"
+    assert f"<b>{target}.docx</b>" in draft
+    assert f"Starting résumé: <b>{source.name}</b>" in draft
+    page = c.post(f"{job}/approve", data={"action_0": "accept"}, follow_redirects=True).get_data(as_text=True)
+    assert f'<b>{target}.docx</b>' in page and "Download Word" in page
+    assert "Download PDF" not in page and "Preview PDF" not in page
+    folder = Path(store.get(key)["export_dir"])
+    assert not list(folder.glob("*.pdf"))
+    assert c.get(f"{job}/export/{target}.docx").status_code == 200
+    assert source.read_bytes() == source_bytes
+
+
+def test_optional_cover_letter_upload_draft_edit_and_word_download(tmp_path):
+    import io
+    import re
+    from xml.etree import ElementTree as ET
+
+    from joe.cover_letter import letter_as_word
+    from joe.finder.store import Store
+    from joe.resume import W
+
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    c.post(f"{job}/decide", data={"decision": "APPLY"})
+    c.post(f"{job}/tailor", data={"resume": "Sam_base.md"})
+    page = c.post(f"{job}/approve", data={"action_0": "accept"}, follow_redirects=True).get_data(as_text=True)
+    assert '<details class="card" id="cover-letter">' in page
+    assert page.index('id="approved"') < page.index('id="cover-letter"') < page.index('id="apply"')
+    assert "Draft cover letter" not in page
+
+    def version(html):
+        return re.search(r'name="cover_letter_version" value="([^"]+)"', html).group(1)
+
+    endpoint = f"{job}/cover-letter"
+    calls = len(llm.calls)
+    invalid = c.post(endpoint, data={"action": "upload", "cover_letter_version": version(page),
+                                    "file": (io.BytesIO(b"not a Word file"), "Base.docx")}, follow_redirects=True)
+    assert 'id="error-cover-letter-base"' in invalid.get_data(as_text=True)
+    base = "Dear Hiring Team,\n\nI would welcome the opportunity to contribute.\n\nSam Rivera"
+    page = c.post(endpoint, data={"action": "upload", "cover_letter_version": version(page),
+                                 "file": (letter_as_word(base), "Base.docx")}, follow_redirects=True).get_data(as_text=True)
+    assert "Base letter saved." in page and "Draft cover letter" in page and len(llm.calls) == calls
+    llm.responses["cover_letter"] = {"letter": "Dear Northwind Analytics,\n\nI would welcome the opportunity."}
+    page = c.post(endpoint, data={"action": "draft", "cover_letter_version": version(page)},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Draft ready to review." in page and "Dear Northwind Analytics," in page
+    assert "Download saved letter (Word)" not in page
+    assert len(llm.calls) == calls + 1
+    name, prompt = llm.calls[-1]
+    assert name == "cover_letter"
+    payload = json.loads(prompt)
+    assert payload["company"] == "Northwind Analytics" and "I would welcome" in payload["base_letter"]
+    assert payload["starting_resume"] == RESUME
+
+    final = "Dear Northwind Analytics,\n\nI’d like to discuss evaluation & quality.\n\nSam Rivera"
+    page = c.post(endpoint, data={"action": "save", "cover_letter_version": version(page), "text": final},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Cover letter saved." in page and "Download saved letter (Word)" in page
+    response = c.get(f"{endpoint}/word")
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert "Sam_Rivera_Northwind_Analytics_Sr_PM_AI_Assistants_Cover_Letter.docx" in response.headers["Content-Disposition"]
+    with zipfile.ZipFile(io.BytesIO(response.data)) as package:
+        document = ET.fromstring(package.read("word/document.xml"))
+    assert ["".join(t.text or "" for t in p.iter(f"{W}t")) for p in document.iter(f"{W}p")] == final.splitlines()
+    assert len(llm.calls) == calls + 1
+    assert json.loads(Store(tmp_path / "j.sqlite").get(key)["cover_letter"])["saved"] == final
+
+
+def test_review_saves_edited_and_unchanged_wording_before_export(tmp_path):
+    import re
+
     c, _ = make_app(tmp_path)
     c.post("/add", data={"posting": POSTING})
     key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
     c.post(f"/job/{key}/decide", data={"decision": "APPLY"})
     page = c.post(f"/job/{key}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
-    assert 'name="text_0"' in page and 'name="action_0" value="edit"' in page
+    assert 'id="proposed-0" name="text"' in page and 'name="action" value="edit">Save</button>' in page
+    assert 'value="reject"' not in page and 'name="action" value="accept"' not in page
     assert "function fitBox(t)" in page and "resize:vertical" in page
-    assert "input[name='action_${t.name.slice(5)}'][value='edit']" in page
+
+    def version(html):
+        return re.search(r'name="draft_version" value="([^"]+)"', html).group(1)
+
+    blocked = c.post(f"/job/{key}/approve", data={"draft_version": version(page)}, follow_redirects=True)
+    assert "Save each change" in blocked.get_data(as_text=True)
+    headline = "Lead Product Manager"
+    for change_id, text in enumerate([headline, *(change["proposed"] for change in TAILORING["changes"][1:])]):
+        page = c.post(f"/job/{key}/review/{change_id}",
+                      data={"draft_version": version(page), "action": "edit", "text": text},
+                      follow_redirects=True).get_data(as_text=True)
+    assert 'for="proposed-0">Saved</label>' in page and headline in page
+    saved_card = page.split('id="change-0"', 1)[1].split('id="change-1"', 1)[0]
+    assert '<span class="lbl proposed-word-count">3 words</span>' in saved_card
+    assert 'for="proposed-1">Saved</label>' in page
+    assert page.count('id="proposed-0"') == 1
+    assert 'id="proposed-0" name="text" rows="3" readonly' in page
+    assert 'class="secondary edit-again">Edit</button>' in page
+    assert '<div class="change-actions" hidden>' in page
+    assert '>Proposed</label>' not in page
+    approved = c.post(f"/job/{key}/approve", data={"draft_version": version(page)}, follow_redirects=True)
+    assert "3 change(s) approved" in approved.get_data(as_text=True)
+    changes = next((tmp_path / "out").glob("*/resume-changes.md")).read_text(encoding="utf-8")
+    assert f"Headline to use: **{headline}**" in changes
+    assert TAILORING["changes"][1]["proposed"] in changes
 
 
 def test_add_a_resume_from_step_4(tmp_path):
@@ -763,8 +910,14 @@ def test_review_shows_now_and_proposed_side_by_side(tmp_path):
     page = c.post(f"/job/{key}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
     assert page.count('<div class="sbs">') == 3 and '<span class="lbl">Now</span>' in page
     # "Senior Product Manager" -> "Senior Product Manager, AI Assistants": unchanged words stay plain
-    assert '<span class="lbl">Proposed</span>Senior Product <ins class="add">Manager, AI Assistants</ins>' in page
-    assert '<del class="rm">' in page and 'class="editbox" data-change="0"' in page
+    assert '<label class="lbl" id="proposed-label-0" for="proposed-0">Proposed</label>' in page
+    first_card = page.split('id="change-0"', 1)[1].split('id="change-1"', 1)[0]
+    assert '<span class="lbl">Now</span><span class="lbl">3 words</span>' in first_card
+    assert '<span class="lbl proposed-word-count">5 words</span>' in first_card
+    assert '<del class="rm">' in page and '>Senior Product Manager, AI Assistants</textarea>' in page
+    assert ('contenteditable="plaintext-only" role="textbox" aria-multiline="true" '
+            'aria-labelledby="proposed-label-0" hidden>Senior Product <ins class="add">Manager, AI Assistants</ins>') in page
+    assert "field.value = editor.innerText" in page
 
 
 def test_diffwords_marks_only_changes():
@@ -776,3 +929,282 @@ def test_diffwords_marks_only_changes():
     assert str(prop) == '<ins class="add">Shipped an LLM </ins>summarisation <ins class="add">feature to 1,200 customers.</ins>'
     now, prop = diff(("<b>x</b> y", "<b>x</b> z"))  # text is escaped, never treated as HTML
     assert "&lt;b&gt;" in str(now) and "<b>" not in str(now)
+
+
+def test_review_quotes_only_verified_posting_matches(tmp_path):
+    import re
+
+    from joe.finder.store import Store
+    from joe.tailor import posting_matches
+
+    assert posting_matches("Define success metrics.\nOwn the product roadmap.",
+                           "**own the product roadmap** and define success metrics") == [
+                               "Own the product roadmap", "Define success metrics"]
+    assert posting_matches("Own the product roadmap.", "Led the product strategy.") == []
+    assert posting_matches(
+        "Set product direction. Coach the team. Run customer interviews. Apply product and operational judgement.",
+        "Set product direction, coached the team to run customer interviews, and applied product and operational judgement.",
+    ) == ["Set product direction", "Run customer interviews", "product and operational judgement"]
+    assert posting_matches(
+        "Set product direction. Coach the team. Run customer interviews. Apply product and operational judgement.",
+        "Set product direction, coach the team, run customer interviews, and apply product and operational judgement.",
+    ) == ["Set product direction", "Coach the team", "Run customer interviews", "Apply product and operational judgement"]
+    assert posting_matches(
+        "Owned the product roadmap. Product roadmap for three teams.",
+        "Owned the product roadmap for three teams.",
+    ) == ["Owned the product roadmap", "Product roadmap for three teams"]
+    c, llm = make_app(tmp_path)
+    posting = POSTING + "\nOwn the product roadmap. Define success metrics."
+    c.post("/add", data={"posting": posting})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    draft = {**TAILORING, "changes": [{**TAILORING["changes"][0], "proposed": "Own the product roadmap"}]}
+    llm.responses["resume_tailoring"] = draft
+    job = f"/job/{key}"
+    page = c.post(f"{job}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    assert "Exact match from posting" in page and "<q>Own the product roadmap</q>" in page
+    change = page.split('id="change-0"', 1)[1]
+    assert change.index('id="proposed-0"') < change.index("<q>Own the product roadmap</q>") < change.index("Why:")
+    matches_url = f"{job}/review/0/matches"
+    assert f'data-matches-url="{matches_url}"' in change
+    store = Store(tmp_path / "j.sqlite")
+    saved_draft = store.get(key)["tailoring"]
+    calls = len(llm.calls)
+    assert c.post(matches_url, data={"text": "Led roadmap planning"}).get_json()["matches"] == []
+    assert c.post(matches_url, data={"text": "Defined outcomes and define success metrics"}).get_json()["matches"] == [
+        "Define success metrics"
+    ]
+    assert store.get(key)["tailoring"] == saved_draft and len(llm.calls) == calls
+    version = re.search(r'name="draft_version" value="([^"]+)"', page).group(1)
+    page = c.post(f"{job}/review/0", data={"draft_version": version, "action": "edit", "text": "Led roadmap planning"},
+                  follow_redirects=True).get_data(as_text=True)
+    assert 'for="proposed-0">Saved</label>' in page and f'data-matches-url="{matches_url}" hidden' in page
+    assert "<q>Own the product roadmap</q>" not in page
+
+
+def test_refine_one_change_with_verified_posting_phrases(tmp_path):
+    import re
+
+    c, llm = make_app(tmp_path)
+    posting = POSTING + "\nOwn the product roadmap and define success metrics."
+    c.post("/add", data={"posting": posting})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    c.post(f"{job}/tailor", data={"resume": "Sam_base.md"})
+    page = c.get(job).get_data(as_text=True)
+
+    def version(html):
+        return re.search(r'name="draft_version" value="([^"]+)"', html).group(1)
+
+    endpoint = f"{job}/review/0"
+    data = {"draft_version": version(page), "action": "refine", "text": "Product leader"}
+    original_calls = len(llm.calls)
+    invalid = c.post(endpoint, data={**data, "posting_phrases": "global supply chain"}, follow_redirects=True)
+    invalid_page = invalid.get_data(as_text=True)
+    assert "does not appear in the saved job description" in invalid_page
+    assert invalid.history[-1].location.endswith("#error-refine-0")
+    card = invalid_page.split('id="change-0"', 1)[1].split('id="review"', 1)[0]
+    assert '<details class="refine-options" open>' in card
+    assert 'id="error-refine-0" role="alert"' in card
+    assert invalid_page.index('id="review"') < invalid_page.index('id="error-refine-0"')
+    assert len(llm.calls) == original_calls
+
+    refined = "Product Manager · Define success metrics"
+    llm.responses["resume_refinement"] = {"proposed": refined}
+    page = c.post(endpoint, data={**data, "posting_phrases": "define success metrics\nOwn the product roadmap"},
+                  follow_redirects=True).get_data(as_text=True)
+    assert len(llm.calls) == original_calls + 1
+    name, prompt = llm.calls[-1]
+    assert name == "resume_refinement"
+    assert json.loads(prompt)["requested_posting_phrases"] == ["define success metrics", "Own the product roadmap"]
+    assert json.loads(prompt)["current_wording"] == "Product leader"
+    assert "Refined proposal" in page and refined in page
+    assert "Requested phrases absent from this suggestion: Own the product roadmap" in page
+    assert "<q>define success metrics</q>" in page
+    assert 'value="keep"' in page
+
+    page = c.post(endpoint, data={"draft_version": version(page), "action": "edit", "text": refined},
+                  follow_redirects=True).get_data(as_text=True)
+    assert 'for="proposed-0">Saved</label>' in page and "Refined proposal" not in page
+    assert refined in page
+
+
+def test_concise_suggests_local_cuts_without_changing_the_draft(tmp_path):
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING + "\nIn order to define success metrics."})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    page = c.post(f"{job}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    endpoint = f"{job}/review/1/concise"
+    assert f'data-check-url="{endpoint}">Concise</button>' in page
+    store = Store(tmp_path / "j.sqlite")
+    draft = store.get(key)["tailoring"]
+    calls = len(llm.calls)
+    result = c.post(endpoint, data={
+        "text": "Ran tests on a regular basis in order to define success metrics for a total of 3 launches."
+    }).get_json()
+    assert result["findings"] == [
+        "Replace “on a regular basis” with “regularly”.", "Consider removing “a total of”."
+    ]
+    assert c.post(endpoint, data={"text": "Defined success metrics for 3 launches."}).get_json()["findings"] == []
+    assert len(llm.calls) == calls and store.get(key)["tailoring"] == draft
+
+
+def test_refinement_history_restores_without_an_ai_call_or_saving(tmp_path):
+    import re
+
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING + "\nDefine success metrics."})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    page = c.post(f"{job}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    assert "Version history" not in page
+    endpoint = f"{job}/review/0"
+
+    def review(html, **data):
+        version = re.search(r'name="draft_version" value="([^"]+)"', html).group(1)
+        return c.post(endpoint, data={"draft_version": version, **data}, follow_redirects=True).get_data(as_text=True)
+
+    first = "Define success metrics for launches."
+    second = "Define success metrics for product launches."
+    for wording in (first, second):
+        llm.responses["resume_refinement"] = {"proposed": wording}
+        page = review(page, action="refine", text="Product lead", posting_phrases="Define success metrics")
+    page = review(page, action="edit", text=second)
+    assert all(label in page for label in ("Version history", "Restore Original proposal",
+                                           "Restore Refinement 1", "Restore Refinement 2"))
+
+    calls = len(llm.calls)
+    page = review(page, restore_version="1")
+    assert "Restored proposal" in page and f">{first}</textarea>" in page
+    assert '<q>Define success metrics</q>' in page
+    store = Store(tmp_path / "j.sqlite")
+    change = json.loads(store.get(key)["tailoring"])["changes"][0]
+    assert change["review"]["text"] == second
+    assert len(change["refinement_history"]) == 3
+    assert change["refinement"]["proposed"] == first
+
+    page = review(page, action="keep")
+    assert f">{second}</textarea>" in page and "Restored proposal" not in page
+    page = review(page, restore_version="0")
+    assert f'>{TAILORING["changes"][0]["proposed"]}</textarea>' in page
+    assert len(llm.calls) == calls
+
+
+def test_check_grammar_reviews_unsaved_text_without_saving_or_calling_ai(tmp_path):
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    c.post("/add", data={"posting": POSTING})
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    page = c.post(f"{job}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    assert f'data-check-url="{job}/review/1/grammar">Proofread</button>' in page
+    store = Store(tmp_path / "j.sqlite")
+    draft = store.get(key)["tailoring"]
+    calls = len(llm.calls)
+    endpoint = f"{job}/review/1/grammar"
+    result = c.post(endpoint, data={
+        "text": "**Lead the the team**,coach partners,, and produce practical product plans. "
+                "Led a launch and manage the roadmap. Acheived the launch KPI."
+    }).get_json()["findings"]
+    assert any("Repeated word" in item and "the the" in item for item in result)
+    assert any("Repeated punctuation" in item for item in result)
+    assert any("Spacing" in item for item in result)
+    assert any("tense change" in item and "Led" in item for item in result)
+    assert any("mixed tense" in item and "managed" in item for item in result)
+    assert any("Style" in item and "practical product plans" in item for item in result)
+    assert any("Possible spelling" in item and "“Acheived” → “Achieved”" in item for item in result)
+    assert not any("KPI" in item for item in result)
+    assert c.post(endpoint, data={"text": "Led roadmap planning."}).get_json()["findings"] == []
+    canadian = c.post(endpoint, data={"text": "Prioritisation, behavioural research and colour choices."}).get_json()
+    assert not any("Possible spelling" in item for item in canadian["findings"])
+    assert store.get(key)["tailoring"] == draft and len(llm.calls) == calls
+
+
+def test_analyze_coverage_refreshes_after_saved_edits(tmp_path):
+    import re
+
+    from joe.finder.store import Store
+
+    c, llm = make_app(tmp_path)
+    posting = (
+        "Northwind Analytics\nSenior Product Manager\n"
+        "What you will do\n- Cut regressions by 85%\n"
+        "What we are looking for\n- Define success metrics\n- Define success metrics alongside the launch team\n"
+        "Minimum requirements\n- Define measurable success metrics\n"
+        "What you bring\n- Summarisation feature\n"
+        "Additional/preferred requirements\n- Wrote release notes\n"
+        "What we offer\n- Additional vacation days"
+    )
+    c.post("/add", data={"posting": posting})
+    (tmp_path / "resumes" / "Sam_base.md").write_text(
+        "Sam Rivera\nSenior Product Manager\nLed a summarisation feature.\nRan evaluations.\nWrote release notes.",
+        encoding="utf-8",
+    )
+    llm.responses["resume_tailoring"] = {**TAILORING, "coverage": [
+        {"requirement": "Wrote release notes", "kind": "responsibility", "where": "Other work", "status": "mirrored"},
+        {"requirement": "Define success metrics", "kind": "responsibility", "where": "", "status": "gap"},
+        {"requirement": "Define measurable success metrics", "kind": "responsibility", "where": "", "status": "gap"},
+        {"requirement": "Summarisation feature", "kind": "responsibility", "where": "Acme bullet 1", "status": "mirrored"},
+        {"requirement": "Cut regressions by 85%", "kind": "responsibility", "where": "Acme bullet 2", "status": "mirrored"},
+        {"requirement": "What we are looking for", "kind": "required", "where": "", "status": "gap"},
+        {"requirement": "What we offer", "kind": "preferred", "where": "", "status": "gap"},
+        {"requirement": "Additional vacation days", "kind": "preferred", "where": "", "status": "gap"},
+    ]}
+    key = next(l.split("/job/")[1].split('"')[0] for l in c.get("/").get_data(as_text=True).split("\n") if "/job/" in l)
+    job = f"/job/{key}"
+    page = c.post(f"{job}/tailor", data={"resume": "Sam_base.md"}, follow_redirects=True).get_data(as_text=True)
+    assert ">Analyze coverage</button>" in page and "Coverage may be out of date" not in page
+
+    def version(html):
+        return re.search(r'name="draft_version" value="([^"]+)"', html).group(1)
+
+    edited = "Define success metrics for product launches."
+    page = c.post(f"{job}/review/1", data={"draft_version": version(page), "action": "edit", "text": edited},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Coverage may be out of date" in page
+    store = Store(tmp_path / "j.sqlite")
+    before = json.loads(store.get(key)["tailoring"])
+    calls = len(llm.calls)
+    refresh = c.post(f"{job}/coverage", data={"draft_version": version(page)}, follow_redirects=True)
+    page = refresh.get_data(as_text=True)
+    assert refresh.history[-1].location.endswith("#coverage")
+    assert "Coverage updated." in page and "Coverage may be out of date" not in page
+    assert "Local text check of saved edits" in page and len(llm.calls) == calls
+    assert '<td class="mirrored">Mirrored</td>' in page
+    assert '<td class="bridged">Bridged</td>' in page
+    assert '<td class="gap">Gap</td>' in page
+    assert '<q class="mirrored">Define success metrics</q>' in page
+    assert "<td>Define success metrics</td><td>Minimum required</td>" in page
+    assert "<td>Wrote release notes</td><td>Additional</td>" in page
+    assert "<td>Cut regressions by 85%</td><td>Responsibility</td>" in page
+    after = json.loads(store.get(key)["tailoring"])
+    assert after["changes"] == before["changes"] and after["questions"] == before["questions"]
+    assert [(row["requirement"], row["status"], row["where"]) for row in after["coverage"]] == [
+        ("Define success metrics", "mirrored", "Acme — bullet 1"),
+        ("Define success metrics alongside the launch team", "mirrored", "Acme — bullet 1"),
+        ("Define measurable success metrics", "bridged", "Acme — bullet 1"),
+        ("Summarisation feature", "gap", ""),
+        ("Wrote release notes", "mirrored", "Starting résumé"),
+        ("Cut regressions by 85%", "gap", ""),
+    ]
+    assert [row["kind"] for row in after["coverage"]] == [
+        "required", "required", "required", "required", "preferred", "responsibility"
+    ]
+    assert after["coverage"][1]["matched_phrases"] == ["Define success metrics"]
+
+    page = c.post(f"{job}/posting", data={"posting": POSTING + "\nWhat we are looking for\n"
+                                        "- Own the roadmap\n### Additional skills\n- Develop launch plans\n"
+                                        "What we offer\n- Additional vacation days"},
+                  follow_redirects=True).get_data(as_text=True)
+    assert "Coverage may be out of date" in page
+    c.post(f"{job}/coverage", data={"draft_version": version(page)})
+    requirements = {row["requirement"] for row in json.loads(store.get(key)["tailoring"])["coverage"]}
+    assert "Own the roadmap" in requirements and "Summarisation feature" not in requirements
+    assert "Develop launch plans" in requirements
+    assert requirements.isdisjoint({"What we are looking for", "What we offer", "Additional vacation days", "### Additional skills"})
+    assert len(llm.calls) == calls

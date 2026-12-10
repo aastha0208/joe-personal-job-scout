@@ -16,7 +16,7 @@ A local web app (`joe serve`, http://127.0.0.1:5050) and a command-line tool tha
 1. **finds** senior product roles on the public job boards of companies the user follows (§9),
 2. **judges** each one against the user's own rubric and hard constraints, with evidence (§4–§7),
 3. **asks** what it couldn't tell, and remembers the answers (§8),
-4. **tailors** a résumé the user reviews change by change, exports it as Word and PDF (§10),
+4. **tailors** a résumé the user reviews change by change, exports it as Word for final manual review (§10),
 5. **hands over** to the company's own site to apply (§11).
 
 It runs on the user's machine `[D007]`: no hosting and no accounts. Jobs, verdicts, decisions, answers and tailoring are kept in local files under `data/private/` (git-ignored). Nothing leaves the machine except calls to the model.
@@ -150,6 +150,8 @@ One box for the full job description and one **Evaluate** button. Company and ti
 
 ## 10. The job page
 
+An action error appears beside the relevant form or résumé edit, and JOE returns to the error after submitting. `[D072]`
+
 Under **Show the posting JOE reads**, the description opens read-only. **Edit description** unlocks that field and **Save description** saves it. A changed description clears the previous assessment and remains in use across finder refreshes. Saving makes no model call. `[D050]`
 
 1. **Job description:** collapsed; jobs without a description ask for it to be pasted.
@@ -161,12 +163,24 @@ Under **Show the posting JOE reads**, the description opens read-only. **Edit de
    - The dropdown places **Archive** beside each starting résumé. Archived files are hidden as starting choices across jobs, kept available for existing drafts and exports, and can be restored under **Archived résumés**. `[D049]` `[D053]`
    - The archive confirmation appears below the dropdown and includes **Undo**, which restores the résumé just archived. `[D054]`
    - **Draft tailored changes** asks the model for changes (headline, profile, role titles and summaries, bullets, competencies), each tied to the posting line it serves. It may reword and reorder, **never invent**: facts come only from the résumé and confirmed facts (profile facts and saved answers) `[D031]`.
-5. **Review each change** `[D035]`: **Now** and **Proposed** side by side, changed words highlighted; Accept, Edit or Reject each one; the edit box opens on Edit, and typing in it selects Edit. Automatic checks flag a number not found in the résumé or confirmed facts, and anything on the do-not-claim list; flagged changes start as Reject.
-6. **Approved** `[D032]`: approved changes written into a copy of the starting Word résumé, layout kept, then saved as PDF (Word, or LibreOffice). Warnings for a box grown past its space, duplicated text, and changes that couldn't be placed. The original is never modified. Preview PDF, Download PDF and Word, Open folder (which may open behind the browser, so the full path is shown with **Copy path**).
+   - Tailoring asks for up to 12 high-impact edits and concise coverage and questions. If the reply is cut off, JOE keeps any existing draft and lets the owner decide whether to try again. `[D058]`
+5. **Review each change** `[D059]` `[D060]` `[D063]` `[D067]`: **Now** and an editable **Proposed** field sit side by side. New or changed wording is highlighted in green inside the editor. **Save** keeps the text currently in the field, including unchanged AI wording. Saving locks the field in place, and **Edit** unlocks that same field. Every item needs to be saved before export. Automatic checks flag numbers absent from the résumé or confirmed facts and phrases on the do-not-claim list.
+   - **Exact match from posting** lists all distinct verified phrases of at least three words shared by the saved job description and the current wording, including overlapping phrases that extend beyond an earlier match. A longer quote represents any shorter phrases contained within it. Matching ignores case and whitespace, and the list refreshes locally as the owner edits and saves. `[D061]` `[D064]` `[D065]` `[D075]`
+   - **Refine with AI** takes exact phrases from the posting, one per line. JOE validates them before making one model call for that edit, shows which requested phrases are absent from the result, and lets the owner save the suggestion as shown or edit it first. `[D062]`
+   - **Version history** keeps the original proposal and successful AI refinements for each field in the current draft. **Restore** loads an earlier version for review. The saved wording changes only when the owner clicks **Save**. Opening or restoring local history makes no model call. `[D071]`
+   - Each review card shows word counts for **Now** and **Proposed**. The proposed count updates while editing and reflects saved or refined wording when displayed. `[D066]`
+   - **Concise** checks the current wording for common wordy phrases and shows shorter alternatives. It runs locally, skips cuts affecting verified posting phrases, and leaves the field unchanged. `[D070]`
+   - **Proofread** runs local checks on the current field, including unsaved edits. It suggests fixes for likely spelling errors, tense changes, doubled words or punctuation, and flags repetitive sounds or wording as style suggestions. It leaves wording and saved choices as they are. `[D069]` `[D073]` `[D074]`
+   - **Analyze coverage** locally compares tracked posting requirements with saved résumé edits and unchanged parts of the starting résumé. **Mirrored** in green shows exact wording, including a shared phrase of at least three words with at least two key terms. **Bridged** in yellow shows sufficient keyword overlap and **Gap** in red shows insufficient overlap. The table quotes the wording that triggered a Mirrored result. Headings and benefit sections are excluded. When the posting changes, JOE rebuilds the comparison lines from the current posting. The check uses no model call. Pending suggestions and unsaved typing are excluded. `[D076]` `[D077]` `[D078]` `[D080]`
+   - Coverage takes **Kind** from the posting section when a recognized heading is present. **What you will do** is **Responsibility**, **What we are looking for**, **What you bring**, and **Minimum requirements** are **Minimum required**, and preferred or additional qualifications are **Additional**. `[D079]`
+6. **Approved** `[D032]` `[D083]`: approved changes are written into a copy of the starting Word résumé for final manual review. Warnings flag text boxes that grow past their space, duplicated text, and changes that couldn't be placed. The original is never modified. The app offers **Download Word** and **Copy path**.
+   - The Word export is named for the candidate, target company, and target role. Review and export show the target and identify the starting résumé separately. `[D081]`
+   - Every export creates a separate folder, including repeats for the same job. The page links to the latest export and previous files stay in their own folders. `[D082]`
+   - **Optional cover letter** sits before Apply for jobs being pursued or explored. Upload a base Word, Markdown, or text letter, then request a draft for the target company and role. The owner can edit it in place, save it, and download the saved text as a separate Word document. Drafting makes one model call. Upload, review, save, and download are local. The step never gates Apply. `[D085]`
 
 ## 11. Applying `[D028]`
 
-**7 · Apply** (after approval): **Apply on <company>'s site ↗** opens the posting in a new tab; the exact file to upload is named, with **Copy path**; on returning to JOE the page asks **Did you submit it?** (Yes marks the job Applied). A job with no link asks for one once. JOE never fills in or submits forms. Only http(s) links are used, because posting links are untrusted.
+**7 · Apply** (after approval): **Apply on <company>'s site ↗** opens the posting in a new tab. On returning to JOE the page asks **Did you submit it?** (Yes marks the job Applied). A job with no link asks for one once. Word downloads and **Copy path** belong to Step 6. JOE never fills in or submits forms. Only http(s) links are used, because posting links are untrusted. `[D084]`
 
 ## 12. Security and privacy `[D018]`
 

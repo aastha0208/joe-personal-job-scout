@@ -12,7 +12,11 @@
   {% if profile_answers_saved and role_answers_saved %} · {% endif %}
   {% if role_answers_saved %} <a href="{{ url_for('saved_answers', key=j['key']) }}">Open saved job answers</a>{% endif %}
 {% endmacro %}
-{% if error %}<div class="err">{{ error }}{{ saved_links() }}</div>{% endif %}
+{% macro action_error(location) %}
+  {% if error and location == error_at %}
+  <div class="err" id="error-{{ location }}" role="alert">{{ error }}{% if location == 'answers' %}{{ saved_links() }}{% endif %}</div>
+  {% endif %}
+{% endmacro %}
 {% if notice and not undo_archive %}<div class="flag" style="margin:10px 0;font-size:14px">{{ notice }}{{ saved_links() }}</div>{% endif %}
 
 {# ---------- 1. Job description ---------- #}
@@ -21,10 +25,11 @@
   {% if suspicious %}<div class="flag">⚠ This posting contains text that looks like instructions aimed at an AI. JOE and the tailoring step are told to ignore it, but read their output with extra care:
     <ul>{% for s in suspicious %}<li>“…{{ s }}…”</li>{% endfor %}</ul></div>{% endif %}
   {% if j['posting'] %}
-    <details{% if request.args.get('description_saved') == '1' %} open{% endif %}>
+    <details{% if request.args.get('description_saved') == '1' or (error and error_at == 'job-description') %} open{% endif %}>
       <summary class="muted">Show the posting JOE reads</summary>
       <form method="post" action="{{ url_for('save_posting', key=j['key']) }}" id="posting-form" style="margin-top:8px">{{ csrf_field }}
         <textarea name="posting" aria-label="Job description" readonly required minlength="200" style="min-height:200px">{{ j['posting'] }}</textarea>
+        {{ action_error('job-description') }}
         <div style="margin-top:8px">
           <button type="button" class="secondary" id="edit-posting">Edit description</button>
           <button type="submit" id="save-posting" hidden>Save description</button>
@@ -37,6 +42,7 @@
     Open the link, copy the description, and paste it here.</p>
     <form method="post" action="{{ url_for('save_posting', key=j['key']) }}">{{ csrf_field }}
       <textarea name="posting" style="min-height:200px" placeholder="Paste the full job description"></textarea>
+      {{ action_error('job-description') }}
       <div style="margin-top:8px"><button>Save description</button></div>
     </form>
   {% endif %}
@@ -47,6 +53,7 @@
   <div class="row"><h2 class="grow" style="margin:0">2 · JOE's assessment</h2>
   {% if j['posting'] %}<form method="post" action="{{ url_for('evaluate_job', key=j['key']) }}" data-busy="Evaluating with JOE. This usually takes 30–90 seconds.">{{ csrf_field }}
     <button class="{% if ev %}secondary{% endif %}">{{ 'Re-evaluate' if ev else 'Evaluate with JOE' }}</button></form>{% endif %}</div>
+  {{ action_error('assessment') }}
   {% if ev %}{% set a = ev.assessment %}
     {% set has_ratings = a and a.expectations and 'rating' in a.expectations[0] %}
     {% set total_points = 11 if has_ratings else 110 %}
@@ -73,12 +80,15 @@
         <textarea name="company_{{ i }}" rows="2" maxlength="1500" aria-label="{{ q }}" placeholder="What you found out (leave blank if you don't know yet)"></textarea>
         {% endfor %}
         {% endif %}
+        {{ action_error('answers') }}
         <div class="row" style="margin-top:12px"><span class="grow muted">Blank boxes are skipped. One paid re-evaluation.</span>
           <button>Re-evaluate with my answers</button></div>
       </form>
+    {% else %}
+      {{ action_error('answers') }}
     {% endif %}
 
-    <details style="margin-top:12px"{% if notice == "Saved your expectation edits." %} open{% endif %}><summary class="muted">Show full assessment</summary>
+    <details style="margin-top:12px"{% if notice == "Saved your expectation edits." or (error and error_at == 'expectation-ratings') %} open{% endif %}><summary class="muted">Show full assessment</summary>
     <div class="row" style="margin-top:10px">
       <b>{{ ev.priority }}</b>
       <span class="muted">Job Match {{ ev.job_match }}/10 · {% if joe_total is not none %}Your total {{ ev.total }}/{{ total_points }} · JOE's total {{ joe_total }}/{{ total_points }}{% else %}{{ ev.total }}/{{ total_points }}{% endif %} · archetype {{ a.archetype_match }}/10 · direction {{ a.direction_alignment }}/10 · attainability {{ a.attainability }}/10</span>
@@ -115,8 +125,9 @@
     </table>
 
     {% if has_ratings %}
-    <details style="margin-top:12px">
+    <details style="margin-top:12px"{% if error and error_at == 'expectation-ratings' %} open{% endif %}>
       <summary>Edit expectation ratings and evidence</summary>
+      {{ action_error('expectation-ratings') }}
       <form method="post" action="{{ url_for('save_ratings', key=j['key']) }}" class="answers">{{ csrf_field }}
         <p class="muted">Job Match uses your ratings. Your edits apply when you re-evaluate this posting. Leave a note blank to use JOE's evidence.</p>
         {% for e in a.expectations %}
@@ -176,12 +187,16 @@
       {% for r in ev.requirements %}<tr><td>{{ r.text }}{% if not r.must_have %} <span class="muted">(preferred)</span>{% endif %}</td><td class="{{ r.status }}">{{ r.status }}</td><td>{{ r.fact_ids|join(', ') }} {{ r.note }}</td></tr>{% endfor %}</table>
     </details>
     </details>
-  {% elif j['posting'] %}<p class="muted">Not evaluated yet.</p>{% endif %}
+  {% else %}
+    {{ action_error('answers') }}
+    {% if j['posting'] %}<p class="muted">Not evaluated yet.</p>{% endif %}
+  {% endif %}
 </div>
 
 {# ---------- 3. Your decision ---------- #}
 <div class="card">
   <h2>3 · Your decision</h2>
+  {{ action_error('decision') }}
   {% if j['my_decision'] %}<p>You chose <span class="badge {{ j['my_decision'] }}">{{ j['my_decision']|outcome }}</span>{% if j['my_note'] %} · “{{ j['my_note'] }}”{% endif %}
     {% if ev and ev.recommendation != j['my_decision'] %}<span class="muted"> (JOE said {{ ev.recommendation|outcome }}; your call is saved as feedback)</span>{% endif %}</p>{% endif %}
   <form method="post" action="{{ url_for('decide', key=j['key']) }}" class="row">{{ csrf_field }}
@@ -193,7 +208,7 @@
 </div>
 
 {# ---------- 4. Tailor ---------- #}
-{% if j['my_decision'] in ('APPLY', 'EXPLORE') or tailoring %}
+{% if j['my_decision'] in ('APPLY', 'EXPLORE') or tailoring or (error and error_at == 'tailor') %}
 <div class="card" id="tailor">
   <h2>4 · Tailor your résumé</h2>
   {% set ranked_names = ranked|map(attribute='path')|map(attribute='name')|list %}
@@ -237,6 +252,7 @@
     </div>
     {% if ranked %}<button class="{% if tailoring %}secondary{% endif %}">{{ 'Re-tailor' if tailoring else 'Draft tailored changes' }}</button>{% endif %}
   </form>
+  {{ action_error('tailor') }}
   {% if notice and undo_archive %}
   <div class="flag row" style="margin-top:8px">
     <span class="grow" role="status">{{ notice }}</span>
@@ -271,35 +287,130 @@
 
 {# ---------- 5. Review ---------- #}
 {% if tailoring %}
+{% macro change_editor(c, text, highlighted) %}
+  {% set refine_location = 'refine-' ~ c.id %}
+  {% set change_location = 'change-' ~ c.id %}
+  {% set saved = c.review and not c.refinement and not (error and error_at in (refine_location, change_location)) %}
+  <form method="post" action="{{ url_for('save_change_review', key=j['key'], change_id=c.id) }}" class="change-editor">
+    {{ csrf_field }}
+    <input type="hidden" name="draft_version" value="{{ draft_version }}">
+    <div class="review-field-heading">
+      <label class="lbl" id="proposed-label-{{ c.id }}" for="proposed-{{ c.id }}">{{ ('Restored proposal' if c.refinement.restored else ('Concise proposal' if c.refinement.concise else 'Refined proposal')) if c.refinement else ('Saved' if saved else 'Proposed') }}</label>
+      <span class="lbl proposed-word-count">{{ text|word_count }}</span>
+    </div>
+    <textarea id="proposed-{{ c.id }}" name="text" rows="3"{% if saved %} readonly{% endif %}{% if c.original %} required{% endif %}>{{ text }}</textarea>
+    <div class="highlight-editor" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-labelledby="proposed-label-{{ c.id }}" hidden>{{ highlighted }}</div>
+    {{ action_error(change_location) }}
+    {% if saved %}<button type="button" class="secondary edit-again">Edit</button>{% endif %}
+    <div class="change-actions"{% if saved %} hidden{% endif %}>
+    <div class="row">
+      <button type="submit" name="action" value="edit">Save</button>
+      <button type="button" class="secondary" data-check="grammar" data-check-url="{{ url_for('check_change', key=j['key'], change_id=c.id, check='grammar') }}">Proofread</button>
+      <button type="button" class="secondary" data-check="concise" data-check-url="{{ url_for('check_change', key=j['key'], change_id=c.id, check='concise') }}">Concise</button>
+      {% if c.refinement %}<button type="submit" name="action" value="keep" class="secondary" formnovalidate>Use previous wording</button>{% endif %}
+    </div>
+    <span class="muted" role="status" data-ai-status></span>
+    <div class="muted local-findings" role="status" hidden></div>
+    {% if j['posting'] %}
+    <details class="refine-options"{% if error and error_at == refine_location %} open{% endif %}>
+      <summary>Refine with AI</summary>
+      <label class="lbl" for="posting-phrases-{{ c.id }}">Exact phrases from the posting, one per line</label>
+      <textarea id="posting-phrases-{{ c.id }}" name="posting_phrases" rows="2" maxlength="1447" placeholder="Paste phrases from the saved job description">{{ c.refinement.phrases|join('\n') if c.refinement else '' }}</textarea>
+      {{ action_error(refine_location) }}
+      <div class="row">
+        <button type="submit" name="action" value="refine" class="secondary" formnovalidate>Refine with AI</button>
+        <span class="muted">One paid AI call.</span>
+      </div>
+    </details>
+    {% endif %}
+    </div>
+    {% set versions = c|refinement_history %}
+    {% if versions|length > 1 %}
+    <details class="refine-options">
+      <summary>Version history</summary>
+      {% for version in versions|reverse %}
+      {% set index = loop.revindex0 %}
+      {% set label = 'Original proposal' if index == 0 else 'Refinement ' ~ index %}
+      <div class="row refinement-version">
+        <div class="grow">
+          <span class="lbl">{{ label }} · {{ version.proposed|word_count }}</span>
+          <div class="version-wording">{{ version.proposed }}</div>
+        </div>
+        <button type="submit" name="restore_version" value="{{ index }}" class="secondary" aria-label="Restore {{ label }}" formnovalidate>Restore</button>
+      </div>
+      {% endfor %}
+    </details>
+    {% endif %}
+  </form>
+{% endmacro %}
 <div class="card" id="review">
   <h2>5 · Review each change</h2>
-  <p class="muted">From <b>{{ j['resume_file'] }}</b> · drafted {{ j['tailored_at'] }} · headline: <b>{{ split_title(tailoring.title_used)[0] }}</b>{% if split_title(tailoring.title_used)[1] %} <small>({{ split_title(tailoring.title_used)[1] }})</small>{% endif %}.
+  {{ action_error('review') }}
+  <p>{% if target_resume_name %}<b>{{ target_resume_name }}</b>{% else %}<b>{{ j['title'] }} · {{ j['company'] }}</b>{% endif %}</p>
+  <p class="muted">Starting résumé: <b>{{ j['resume_file'] }}</b> · drafted {{ j['tailored_at'] }} · headline: <b>{{ split_title(tailoring.title_used)[0] }}</b>{% if split_title(tailoring.title_used)[1] %} <small>({{ split_title(tailoring.title_used)[1] }})</small>{% endif %}.
   Nothing is used until you approve it. Yellow notes are automatic checks: a number not found in your résumé or confirmed facts, or something on your do-not-claim list.</p>
-  <form method="post" action="{{ url_for('approve', key=j['key']) }}" data-busy="Building your tailored Word résumé and PDF. This takes 10–40 seconds.">{{ csrf_field }}
   {% for c in tailoring.changes %}
-    <div class="card" style="margin:10px 0">
+    <div class="card" id="change-{{ c.id }}" style="margin:10px 0">
       <div class="row"><b class="grow">{{ c.location }}</b><span class="pill">{{ c.section.replace('_',' ') }}</span></div>
-      {% set d = (c.original, c.proposed)|diffwords %}
+      {% set wording = c|review_wording %}
+      {% set d = (c.original, wording)|diffwords %}
       <div class="sbs">
-        <div class="now"><span class="lbl">Now</span>{% if c.original %}{{ d[0] }}{% else %}<span class="muted">(new {{ c.section.replace('_',' ') }})</span>{% endif %}</div>
-        <div class="prop"><span class="lbl">Proposed</span>{{ d[1] }}</div>
+        <div class="now"><div class="review-field-heading"><span class="lbl">Now</span><span class="lbl">{{ c.original|word_count }}</span></div>{% if c.original %}{{ d[0] }}{% else %}<span class="muted">(new {{ c.section.replace('_',' ') }})</span>{% endif %}</div>
+        <div class="prop">
+          {{ change_editor(c, wording, d[1]) }}
+          {% set matches = (j['posting'] or '')|posting_matches(wording) %}
+          <div class="posting-matches muted" data-matches-url="{{ url_for('check_change', key=j['key'], change_id=c.id, check='matches') }}"{% if not matches %} hidden{% endif %}>
+            {% if matches %}<span class="lbl">{{ 'Exact match' if matches|length == 1 else 'Exact matches' }} from posting</span>{% endif %}
+            {% for phrase in matches %}<q>{{ phrase }}</q>{% endfor %}
+          </div>
+          {% if c.refinement and c.refinement.unused %}
+          <p class="muted">Requested phrases absent from this suggestion: {{ c.refinement.unused|join(' · ') }}</p>
+          {% endif %}
+        </div>
       </div>
       <div class="muted" style="margin-top:4px">Why: {{ c.why }}</div>
-      {% for f in c.flags %}<div class="flag">⚠ {{ f }}</div>{% endfor %}
-      <div class="row" style="margin-top:8px">
-        <label><input type="radio" name="action_{{ c.id }}" value="accept" {% if not c.flags %}checked{% endif %}> Accept</label>
-        <label><input type="radio" name="action_{{ c.id }}" value="edit"> Edit</label>
-        <label><input type="radio" name="action_{{ c.id }}" value="reject" {% if c.flags %}checked{% endif %}> Reject</label>
-      </div>
-      <div class="editbox" data-change="{{ c.id }}"><label style="margin-top:6px;display:block">Your version</label>
-      <textarea name="text_{{ c.id }}" style="min-height:60px" placeholder="Your version (used if Edit is selected)">{{ c.proposed }}</textarea></div>
+      {% for f in (c.refinement.flags if c.refinement else c.flags) %}<div class="flag">⚠ {% if c.review and not c.refinement and wording != c.proposed %}Original suggestion: {% endif %}{{ f }}</div>{% endfor %}
     </div>
   {% endfor %}
-  <h2 style="margin-top:16px">Coverage</h2>
+  <div class="row" id="coverage" style="margin-top:16px">
+    <h2 class="grow" style="margin:0">Coverage</h2>
+    <form method="post" action="{{ url_for('refresh_coverage', key=j['key']) }}">
+      {{ csrf_field }}<input type="hidden" name="draft_version" value="{{ draft_version }}">
+      <button class="secondary">Analyze coverage</button>
+    </form>
+  </div>
+  {{ action_error('coverage') }}
+  {% if coverage_stale %}
+  <p class="flag">Coverage may be out of date. Analyze coverage to check the current wording.</p>
+  {% elif coverage_updated %}
+  <p class="muted" role="status">Coverage updated.</p>
+  {% endif %}
+  {% if tailoring.coverage_method == 'local' %}
+  <p class="muted">Local text check of saved edits and unchanged résumé text. Mirrored rows quote the exact wording found.</p>
+  {% else %}
+  <p class="muted">Draft estimate. Analyze coverage for a local check of your saved wording.</p>
+  {% endif %}
   <table><tr><th>Requirement</th><th>Kind</th><th>Where</th><th>Status</th></tr>
-  {% for r in tailoring.coverage %}<tr><td>{{ r.requirement }}</td><td>{{ r.kind }}</td><td>{{ r.where }}</td><td class="{{ r.status }}">{{ r.status }}</td></tr>{% endfor %}</table>
+  {% set coverage_labels = {'Exact wording': 'mirrored', 'Keyword overlap': 'bridged', 'Partial overlap': 'gap', 'No text match': 'gap'} %}
+  {% for r in tailoring.coverage|coverage_items(j['posting'] or '') %}
+  {% set status = coverage_labels.get(r.status, r.status) %}
+  <tr>
+    <td>{{ r.requirement }}</td><td>{{ r.kind|coverage_kind_label }}</td>
+    <td>{{ r.where }}
+      {% if r.matched_phrases %}
+        {% for phrase in r.matched_phrases %}<br><q class="mirrored">{{ phrase }}</q>{% endfor %}
+      {% elif r.matched_terms %}<br><small class="muted">{{ r.matched_terms|join(', ') }}</small>{% endif %}
+    </td>
+    <td class="{{ status }}">{{ status|capitalize }}</td>
+  </tr>
+  {% endfor %}</table>
   {% if tailoring.questions %}<h2 style="margin-top:16px">Questions for you</h2><ul>{% for q in tailoring.questions %}<li>{{ q }}</li>{% endfor %}</ul>{% endif %}
-  <div style="margin-top:14px"><button>Approve and export</button> <span class="muted">Flagged changes start as Reject.</span></div>
+  {% set pending = tailoring.changes|rejectattr('review', 'defined')|list|length + tailoring.changes|selectattr('review', 'defined')|selectattr('refinement', 'defined')|list|length %}
+  <form method="post" action="{{ url_for('approve', key=j['key']) }}" style="margin-top:14px" data-busy="Building your tailored Word résumé…">
+    {{ csrf_field }}<input type="hidden" name="draft_version" value="{{ draft_version }}">
+    {{ action_error('export') }}
+    <button{% if pending %} disabled{% endif %}>Approve and export</button>
+    {% if pending %}<span class="muted">{{ pending }} to review before export.</span>{% endif %}
   </form>
 </div>
 {% endif %}
@@ -311,14 +422,10 @@
   <p>{{ approved.changes|length }} change(s) approved{% if approved.rejected %}, {{ approved.rejected|length }} rejected{% endif %} · {{ j['approved_at'] }}.</p>
   {% set ex = approved.export or {} %}
   {% if ex.docx %}
-  <p>Your tailored résumé is ready: your approved changes, written into a copy of <b>{{ j['resume_file'] }}</b> with its layout and fonts kept.</p>
+  <p>Your tailored résumé is ready: <b>{{ ex.docx }}</b>.</p>
   <div class="row" style="gap:8px;flex-wrap:wrap">
-    {% if ex.pdf %}<a class="btn" href="{{ url_for('export_file', key=j['key'], name=ex.pdf) }}" target="_blank">Preview PDF</a>
-    <a class="btn secondary" href="{{ url_for('export_file', key=j['key'], name=ex.pdf, download=1) }}">Download PDF</a>{% endif %}
-    <a class="btn secondary" href="{{ url_for('export_file', key=j['key'], name=ex.docx) }}">Download Word</a>
-    <form method="post" action="{{ url_for('open_folder', key=j['key']) }}" style="margin:0">{{ csrf_field }}<button class="secondary">Open folder</button></form>
+    <a class="btn" href="{{ url_for('export_file', key=j['key'], name=ex.docx) }}">Download Word</a>
   </div>
-  {% if not ex.pdf %}<p class="flag" style="margin-top:8px">No PDF yet: {{ ex.message }}</p>{% endif %}
   {% for w in ex.warnings or [] %}<p class="flag" style="margin-top:8px">⚠ {{ w }}</p>{% endfor %}
   {% if ex.not_placed %}<p class="flag" style="margin-top:8px">⚠ Couldn't find where these go, so they're only in résumé-changes: {{ ex.not_placed|join(', ') }}. Paste them in Word yourself.</p>{% endif %}
   <p style="margin-top:10px">Also here: <a href="{{ url_for('export_file', key=j['key'], name='resume-changes.md') }}" target="_blank">résumé changes, coverage and open questions</a>.</p>
@@ -326,22 +433,72 @@
   {% if ex.message %}<p class="flag">{{ ex.message }}</p>{% endif %}
   <div class="row" style="gap:8px;flex-wrap:wrap">
     <a class="btn" href="{{ url_for('export_file', key=j['key'], name='resume-changes.md') }}" target="_blank">Open résumé changes</a>
-    <form method="post" action="{{ url_for('open_folder', key=j['key']) }}" style="margin:0">{{ csrf_field }}<button class="secondary">Open folder</button></form>
   </div>
   {% endif %}
-  {% if folder_opened %}<p class="flag" style="margin-top:8px">Opened the folder in File Explorer. Windows often puts it <b>behind this browser window</b>: look for it on the taskbar. Or copy the path below into the upload box.</p>{% endif %}
   {% if folder_path %}<div class="row" style="margin-top:8px;gap:8px"><span class="muted">Saved in</span>
     <code id="fpath" style="flex:1;overflow-wrap:anywhere">{{ folder_path }}</code>
     <button type="button" class="secondary" style="padding:4px 10px;font-size:13px" onclick="navigator.clipboard.writeText(document.getElementById('fpath').textContent).then(()=>{this.textContent='Copied'})">Copy path</button></div>
-  <p class="muted" style="margin-top:4px;font-size:13px">With the posting and JOE's assessment. When a job site asks you to upload, paste this path into the file dialog's address bar.</p>
+  <p class="muted" style="margin-top:4px;font-size:13px">Contains the draft, the posting, and JOE's assessment.</p>
   {% else %}<p class="muted" style="margin-top:8px">Saved in <code>{{ j['export_dir'] }}</code> inside your project folder, with the posting and JOE's assessment.</p>{% endif %}
 </div>
 
-{# ---------- 7. Apply (D028): JOE opens the posting and hands you the file; you submit. ---------- #}
-{% set ex7 = approved.export or {} %}
-{% set upload = ex7.pdf or ex7.docx %}
+{# ---------- Optional cover letter ---------- #}
+{% endif %}
+{% if approved or tailoring or j['my_decision'] in ('APPLY', 'EXPLORE') or cover_letter or (error and error_at.startswith('cover-letter')) %}
+<details class="card" id="cover-letter"{% if cover_letter_notice or (error and error_at.startswith('cover-letter')) %} open{% endif %}>
+  <summary><b>Optional cover letter</b></summary>
+  {{ action_error('cover-letter') }}
+  {% if cover_letter_notice %}<p class="muted" role="status">{{ cover_letter_notice }}</p>{% endif %}
+  <form method="post" action="{{ url_for('save_job_cover_letter', key=j['key']) }}" enctype="multipart/form-data" style="margin-top:12px">
+    {{ csrf_field }}
+    <input type="hidden" name="cover_letter_version" value="{{ cover_letter_version }}">
+    {% if cover_letter.base_name %}<p class="muted">Base letter: {{ cover_letter.base_name }}</p>{% endif %}
+    <label for="base-cover-letter">{{ 'Replace base letter' if cover_letter.base_name else 'Upload a base letter' }}</label>
+    <div class="row">
+      <input type="file" name="file" id="base-cover-letter" accept=".docx,.dotx,.md,.txt" required>
+      <button name="action" value="upload" class="secondary">Upload base letter</button>
+    </div>
+    {{ action_error('cover-letter-base') }}
+  </form>
+  {% if cover_letter.base_name %}
+  <form method="post" action="{{ url_for('save_job_cover_letter', key=j['key']) }}" style="margin-top:12px" data-busy="Drafting your cover letter…">
+    {{ csrf_field }}
+    <input type="hidden" name="cover_letter_version" value="{{ cover_letter_version }}">
+    <input type="hidden" name="action" value="draft">
+    <div class="row">
+      <button class="secondary">{{ 'Draft again' if cover_letter.draft else 'Draft cover letter' }}</button>
+      <span class="muted">One paid AI call.</span>
+    </div>
+    {{ action_error('cover-letter-draft') }}
+  </form>
+  {% endif %}
+  {% if cover_letter.draft %}
+  <form method="post" action="{{ url_for('save_job_cover_letter', key=j['key']) }}" style="margin-top:12px">
+    {{ csrf_field }}
+    <input type="hidden" name="cover_letter_version" value="{{ cover_letter_version }}">
+    <label for="cover-letter-text">Cover letter for {{ j['company'] }}</label>
+    <textarea name="text" id="cover-letter-text" rows="10" maxlength="15000" required>{{ cover_letter.draft }}</textarea>
+    {% for flag in cover_letter.flags %}<p class="flag">Draft check: {{ flag }}</p>{% endfor %}
+    {{ action_error('cover-letter-editor') }}
+    <div class="row">
+      <button name="action" value="save">Save cover letter</button>
+      {% if cover_letter.saved %}
+      <a class="btn secondary" href="{{ url_for('download_cover_letter', key=j['key']) }}">Download saved letter (Word)</a>
+      {% endif %}
+    </div>
+    {% if cover_letter.saved and cover_letter.saved != cover_letter.draft %}<p class="muted">Save the new draft to update the Word download.</p>{% endif %}
+  </form>
+  {% else %}
+    {{ action_error('cover-letter-editor') }}
+  {% endif %}
+</details>
+{% endif %}
+
+{# ---------- 7. Apply ---------- #}
+{% if approved %}
 <div class="card" id="apply">
   <h2>7 · Apply</h2>
+  {{ action_error('apply') }}
   {% if j['status'] == 'applied' %}
     <p><span class="badge APPLY">APPLIED</span> {{ j['applied_at'] }}{% if apply_url %} · <a href="{{ apply_url }}" target="_blank" rel="noopener noreferrer">view the posting ↗</a>{% endif %}</p>
   {% else %}
@@ -356,19 +513,6 @@
       <input type="url" name="url" placeholder="https://jobs.example.com/senior-product-manager" required style="flex:1">
       <button class="secondary">Save link</button></form>
     {% endif %}
-
-    <div style="margin-top:14px">
-      {% if upload and folder_path %}
-      <b>Upload this résumé:</b> <code>{{ upload }}</code>
-      <div class="row" style="gap:8px;margin-top:4px">
-        <code id="filepath" class="muted" style="flex:1;overflow-wrap:anywhere;font-size:13px">{{ folder_path }}\{{ upload }}</code>
-        <button type="button" class="secondary" style="padding:4px 10px;font-size:13px" onclick="navigator.clipboard.writeText(document.getElementById('filepath').textContent).then(()=>{this.textContent='Copied'})">Copy path</button>
-      </div>
-      <p class="muted" style="margin:4px 0 0;font-size:13px">In the site's upload box, paste this into the file picker's name field and press Enter.</p>
-      {% else %}
-      <p class="muted" style="margin:0">No tailored Word or PDF file for this job. Make the changes from “résumé changes” in Word, then upload that file.</p>
-      {% endif %}
-    </div>
 
     <div id="submitted" style="display:none;margin-top:14px" class="flag">
       <b>Did you submit it?</b>
@@ -394,16 +538,134 @@
     document.getElementById("posting-edit-note").hidden = false;
     posting.focus();
   });
-  // D035: the edit box shows only when Edit is chosen for that change (without JavaScript it always shows).
-  document.querySelectorAll(".editbox").forEach(box => {
-    const id = box.dataset.change, radios = document.querySelectorAll(`input[name='action_${id}']`);
-    const sync = () => {
-      const edit = document.querySelector(`input[name='action_${id}'][value='edit']`).checked;
-      box.style.display = edit ? "" : "none";
-      if (edit) { const t = box.querySelector("textarea"); if (typeof fitBox === "function") fitBox(t); }
+  document.querySelectorAll(".change-editor").forEach(form => {
+    const editor = form.querySelector(".highlight-editor");
+    const field = form.querySelector("textarea");
+    const matches = form.closest(".prop").querySelector(".posting-matches");
+    const wordCount = form.querySelector(".proposed-word-count");
+    const checkButtons = form.querySelectorAll("[data-check]");
+    const checkResults = form.querySelector(".local-findings");
+    const currentWording = () => editor.hidden ? field.value : editor.innerText;
+    const checkText = (url, text, signal) => {
+      const data = new FormData();
+      data.set("csrf", form.elements.namedItem("csrf").value);
+      data.set("text", text);
+      return fetch(url, {method: "POST", body: data, signal});
     };
-    radios.forEach(r => r.addEventListener("change", sync));
-    sync();
+    let matchTimer, matchRequest;
+    function queueMatches(text) {
+      clearTimeout(matchTimer);
+      matchRequest?.abort();
+      matches.hidden = true;
+      if (!text.trim()) return;
+      matchTimer = setTimeout(async () => {
+        const controller = new AbortController();
+        matchRequest = controller;
+        try {
+          const response = await checkText(matches.dataset.matchesUrl, text, controller.signal);
+          const result = await response.json();
+          if (controller.signal.aborted || text !== currentWording()) return;
+          if (!response.ok) throw new Error(result.error);
+          if (!result.matches.length) return;
+          const label = document.createElement("span");
+          label.className = "lbl";
+          label.textContent = result.matches.length === 1 ? "Exact match from posting" : "Exact matches from posting";
+          matches.replaceChildren(label);
+          for (const phrase of result.matches) {
+            const quote = document.createElement("q");
+            quote.textContent = phrase;
+            matches.append(quote);
+          }
+          matches.hidden = false;
+        } catch {
+          if (!controller.signal.aborted && text === currentWording()) {
+            matches.textContent = "Could not refresh exact matches. Saving will check again.";
+            matches.hidden = false;
+          }
+        }
+      }, 250);
+    }
+    checkButtons.forEach(button => button.addEventListener("click", async () => {
+      const concise = button.dataset.check === "concise";
+      const text = currentWording();
+      checkButtons.forEach(control => { control.disabled = true; });
+      checkResults.hidden = false;
+      checkResults.classList.remove("err");
+      checkResults.textContent = concise ? "Checking for cuts…" : "Proofreading…";
+      try {
+        const response = await checkText(button.dataset.checkUrl, text);
+        const result = await response.json();
+        if (text !== currentWording()) return;
+        if (!response.ok) {
+          checkResults.classList.add("err");
+          checkResults.textContent = result.error || "Could not run the local check. Try again.";
+          return;
+        }
+        checkResults.textContent = concise
+          ? (result.findings.length ? "Suggested cuts" : "No safe cuts found by the local checks.")
+          : (result.findings.length ? "Proofreading suggestions" : "No issues found by the local checks.");
+        if (result.findings.length) {
+          const list = document.createElement("ul");
+          result.findings.forEach(finding => {
+            const item = document.createElement("li");
+            item.textContent = finding;
+            list.append(item);
+          });
+          checkResults.append(list);
+        }
+      } catch (error) {
+        if (text === currentWording()) {
+          checkResults.classList.add("err");
+          checkResults.textContent = "Could not run the local check. Try again.";
+        }
+      } finally {
+        checkButtons.forEach(control => { control.disabled = false; });
+      }
+    }));
+    form.addEventListener("input", event => {
+      if (event.target !== editor && event.target !== field) return;
+      const text = event.target === editor ? editor.innerText : field.value;
+      const count = text.split(/\s+/u).filter(word => /[\p{L}\p{N}]/u.test(word)).length;
+      wordCount.textContent = `${count} ${count === 1 ? "word" : "words"}`;
+      queueMatches(text);
+      checkResults.hidden = true;
+    });
+    form.addEventListener("submit", event => {
+      if (form.dataset.refining) {
+        event.preventDefault();
+      } else if (event.submitter?.value === "refine") {
+        form.dataset.refining = "true";
+        form.querySelector("[data-ai-status]").textContent = "Refining with AI…";
+      }
+    });
+    const hasHighlights = editor.contentEditable === "plaintext-only";
+    const label = form.querySelector("label");
+    if (hasHighlights) {
+      editor.contentEditable = field.readOnly ? "false" : "plaintext-only";
+      editor.setAttribute("aria-readonly", String(field.readOnly));
+      label.removeAttribute("for");
+      label.addEventListener("click", () => { if (!field.readOnly) editor.focus(); });
+      field.required = false;
+      field.hidden = true;
+      editor.hidden = false;
+      form.addEventListener("submit", () => {
+        field.value = editor.innerText;
+      });
+    }
+    const editAgain = form.querySelector(".edit-again");
+    editAgain?.addEventListener("click", () => {
+      field.readOnly = false;
+      editAgain.hidden = true;
+      form.querySelector(".change-actions").hidden = false;
+      label.textContent = "Edit saved wording";
+      if (hasHighlights) {
+        editor.contentEditable = "plaintext-only";
+        editor.setAttribute("aria-readonly", "false");
+        editor.focus();
+      } else {
+        field.focus();
+      }
+    });
   });
   // Dropdown actions leave the starting résumé selected until the page reloads.
   (function () {

@@ -7,8 +7,11 @@ from __future__ import annotations
 import re
 import zipfile
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 from xml.etree import ElementTree as ET
+
+from werkzeug.utils import secure_filename
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 RESUME_TYPES = (".docx", ".md", ".txt")
@@ -16,11 +19,24 @@ STOP = set("""a an and are as at be by for from has have in into is it its of on
 will with you your who what how all any can more our across about within through over using use used work""".split())
 
 
+def resume_export_stem(candidate: str, company: str, role: str) -> str:
+    role = re.sub(r"\bproduct manager\b", "PM", role, flags=re.IGNORECASE)
+    role = re.sub(r"\bsenior\b", "Sr", role, flags=re.IGNORECASE)
+    parts = ((candidate, "Resume"), (company, "Company"), (role, "Role"))
+    return "_".join(secure_filename(text)[:48].rstrip("_.-") or fallback for text, fallback in parts)
+
+
 def read_resume(path: str | Path) -> str:
     path = Path(path)
     if path.suffix.lower() != ".docx":
         return path.read_text(encoding="utf-8", errors="replace")
-    with zipfile.ZipFile(path) as z:
+    return read_word_text(path)
+
+
+def read_word_text(source: Path | BytesIO, *, max_xml_bytes: int | None = None) -> str:
+    with zipfile.ZipFile(source) as z:
+        if max_xml_bytes is not None and z.getinfo("word/document.xml").file_size > max_xml_bytes:
+            raise ValueError("The Word file is too large to read.")
         root = ET.fromstring(z.read("word/document.xml"))
     paras, seen_recent = [], []
     for p in root.iter(f"{W}p"):
@@ -69,7 +85,7 @@ product products manager management""".split())
 COVERED_SHARE = 0.5  # a requirement counts as covered when at least half its key words are in the résumé
 
 
-def _req_terms(text: str) -> set[str]:
+def requirement_terms(text: str) -> set[str]:
     return _terms(text) - REQ_FILLER
 
 
@@ -77,7 +93,7 @@ def requirement_coverage(resume_terms: set[str], requirements: list[dict]) -> tu
     """(covered, missing, must-haves covered) for one résumé. Requirements: [{"text", "must_have"}]."""
     covered, missing, musts = [], [], 0
     for r in requirements:
-        key = _req_terms(r.get("text", ""))
+        key = requirement_terms(r.get("text", ""))
         if not key:
             continue
         hits = len(key & resume_terms)
@@ -113,6 +129,10 @@ def rank_resumes(posting: str, company: str, files: list[Path], requirements: li
 
 
 NEGATION = re.compile(r"\b(no|not|without|lacks?|never|doesn't|does not|isn't|gap)\b")
+
+
+def count_words(text: str) -> int:
+    return sum(any(char.isalnum() for char in word) for word in text.split())
 
 
 def integrity_flags(proposed: str, sources: list[str], do_not_claim: list[str]) -> list[str]:

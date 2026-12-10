@@ -41,6 +41,7 @@ EXTRA_COLUMNS = {
     "dismissed_at": "TEXT",  # D027: hidden by the owner; kept so the finder doesn't bring it back
     "posting_activity_at": "TEXT",  # D043: first saved or last changed by the finder
     "posting_edited": "INTEGER NOT NULL DEFAULT 0",
+    "cover_letter": "TEXT",
 }
 STATUSES = ("new", "evaluated", "pursuing", "skipped", "tailored", "approved", "applied")
 
@@ -262,6 +263,22 @@ class Store:
                         (json.dumps(approved), time.strftime("%Y-%m-%d %H:%M"), export_dir, key))
         self.db.commit()
 
+    def save_tailoring_review(self, row: sqlite3.Row, tailoring: dict) -> bool:
+        result = self.db.execute(
+            "UPDATE jobs SET tailoring=? WHERE key=? AND tailoring=? AND posting IS ? AND resume_file IS ?",
+            (json.dumps(tailoring), row["key"], row["tailoring"], row["posting"], row["resume_file"]),
+        )
+        self.db.commit()
+        return result.rowcount == 1
+
+    def save_cover_letter(self, row: sqlite3.Row, letter: dict) -> bool:
+        result = self.db.execute(
+            "UPDATE jobs SET cover_letter=? WHERE key=? AND cover_letter IS ? AND posting IS ? AND resume_file IS ?",
+            (json.dumps(letter), row["key"], row["cover_letter"], row["posting"], row["resume_file"]),
+        )
+        self.db.commit()
+        return result.rowcount == 1
+
     def inbox(self, place: str | None = None) -> list[sqlite3.Row]:
         q = f"SELECT *, {PLACE_SQL} AS place FROM jobs WHERE {VISIBLE_SQL}"
         args: list = []
@@ -338,7 +355,8 @@ class Store:
 
     # ---- duplicates ----
     MERGE_FIELDS = ("recommendation", "evaluation", "evaluated_at", "my_decision", "my_note", "resume_file",
-                    "tailoring", "tailored_at", "approved", "approved_at", "export_dir", "applied_at", "role_answers")
+                    "tailoring", "tailored_at", "approved", "approved_at", "export_dir", "applied_at", "role_answers",
+                    "cover_letter")
 
     def open_with_postings(self) -> list[sqlite3.Row]:
         return self.db.execute("SELECT key, company, title, posting, source, first_seen FROM jobs WHERE prefilter_pass=1 "

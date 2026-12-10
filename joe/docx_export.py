@@ -170,7 +170,7 @@ def apply_changes(src: Path, dest: Path, approved: dict) -> dict:
         new = sum(len(_ptext(p)) for p in _leaf_paragraphs(b))
         if old > 200 and (new - old) / old * 100 > GROWTH_WARN:
             warnings.append(f"The box starting “{_box_label(b)}…” is {round((new - old) / old * 100)}% longer than before "
-                            "and may not fit. Shorten it (Edit) or check the PDF.")
+                            "and may not fit. Shorten it (Edit) or check the layout in Word.")
     seen = {}
     for b in _boxes(root):
         for p in _leaf_paragraphs(b):
