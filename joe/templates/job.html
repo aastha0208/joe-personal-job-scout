@@ -17,6 +17,18 @@
   <div class="err" id="error-{{ location }}" role="alert">{{ error }}{% if location == 'answers' %}{{ saved_links() }}{% endif %}</div>
   {% endif %}
 {% endmacro %}
+{% if j['source'] == 'manual' %}
+<details style="margin-top:8px"{% if error and error_at == 'job-details' %} open{% endif %}>
+  <summary class="muted">Edit title and company</summary>
+  <form method="post" action="{{ url_for('save_job_details', key=j['key']) }}" class="answers" style="margin-top:8px">
+    {{ csrf_field }}
+    <label>Job title <input name="title" value="{{ j['title'] }}" required maxlength="200"></label>
+    <label>Company <input name="company" value="{{ j['company'] }}" required maxlength="200"></label>
+    {{ action_error('job-details') }}
+    <button>Save job details</button>
+  </form>
+</details>
+{% endif %}
 {% if notice and not undo_archive %}<div class="flag" style="margin:10px 0;font-size:14px">{{ notice }}{{ saved_links() }}</div>{% endif %}
 
 {# ---------- 1. Job description ---------- #}

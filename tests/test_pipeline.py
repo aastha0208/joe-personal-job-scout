@@ -128,7 +128,7 @@ def test_forbidden_claim_fails_ac5_but_negation_is_ok():
 
 
 def test_explore_without_questions_fails_ac6():
-    a = make_assess(scores=(1,) * 5 + (0.5,) * 6)  # 7.3 -> Selective stretch -> EXPLORE
+    a = make_assess(scores=(1,) * 5 + (None,) + (0.5,) * 5)
     assert run(assess=a).recommendation == "EXPLORE"
     assert run_checks(run(assess=a), POSTING, PROFILE)["AC6 EXPLORE has questions"][0] is False
 
@@ -158,9 +158,9 @@ def test_central_dealbreaker_caps_at_low_priority():
     assert ev.priority == "Top priority"
 
 
-def test_low_attainability_caps_at_selective_stretch():
+def test_low_attainability_does_not_block_pursue():
     ev = run(assess=make_assess(scores=(1,) * 11, attainability=3))
-    assert ev.priority == "Selective stretch" and ev.recommendation == "EXPLORE"
+    assert ev.priority == "Top priority" and ev.recommendation == "APPLY"
 
 
 def test_missing_expectations_are_unknown():
@@ -180,14 +180,14 @@ def _mixed(scores, unknown_at, **over):
     return make_assess(expectations=exps, **over)
 
 
-MIXED_RATINGS = (1, 1, 0, 1, 0.5, 0, 0, 0, 0, 0, 0)
+MIXED_RATINGS = (1, 1, 0, 1, 0.5, 1, 0, 0, 0, 0, 0)
 
 
 def test_skip_resting_on_unknowns_becomes_explore():
     ev = run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}, attainability=4))
-    assert ev.job_match == 5.0 and ev.priority == "Do not prioritize"
+    assert ev.job_match == 5.9 and ev.priority == "Low priority"
     assert ev.recommendation == "EXPLORE" and ev.lifted_from_skip
-    assert ev.unknown_expectations == 4 and ev.job_match_if_confirmed == 6.8
+    assert ev.unknown_expectations == 4 and ev.job_match_if_confirmed == 7.7
     assert any("4 of 11 expectations unknown" in r for r in ev.priority_reasons)
 
 
@@ -200,10 +200,18 @@ def test_skip_on_evidence_stays_skip():
 
 
 def test_lift_respects_failed_hard_checks():
-    from joe.rules import lift_unknown_skip, nearest_allowed
-    outcome, why = lift_unknown_skip("SKIP", [10, 10, 5, 10, 5, 0, 5, 5, 0, 5, 0], [i in {2, 6, 7, 9} for i in range(11)], [], 7)
-    assert outcome == "EXPLORE" and why
-    assert nearest_allowed(outcome, ["SKIP"]) == "SKIP"  # e.g. location check failed: only Skip allowed
+    f = copy.deepcopy(FACTS)
+    f["comp_max"] = 1
+    ev = run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}), facts=f)
+    assert ev.model_recommendation == "EXPLORE"
+    assert ev.recommendation == "SKIP"
+
+
+def test_borderline_match_needs_unknowns_that_can_reach_pursue():
+    known = (1,) * 5 + (0.5,) * 6
+    assert run(assess=make_assess(scores=known)).recommendation == "SKIP"
+    assert run(assess=_mixed(known, {5})).recommendation == "EXPLORE"
+    assert run(assess=_mixed(MIXED_RATINGS, {2, 6})).recommendation == "SKIP"
 
 
 def test_recompute_matches_a_fresh_evaluation():
@@ -214,26 +222,26 @@ def test_recompute_matches_a_fresh_evaluation():
 
 
 def test_recompute_updates_old_saved_verdicts(tmp_path):
-    """`joe recompute`: an evaluation saved before D026 is lifted from its saved scores, for free."""
+    """`joe recompute`: a legacy score still uses its original scale and the new verdict policy."""
     from joe.finder.sources import Job
     from joe.finder.store import Store
     ev = json.loads(run(assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}, attainability=4)).model_dump_json())
     old = {k: v for k, v in ev.items() if k not in ("unknown_expectations", "job_match_if_confirmed", "lifted_from_skip")}
-    legacy_scores = (6, 7, 5, 7, 6, 6, 5, 5, 5, 5, 7)
+    legacy_scores = (9,) * 11
     for expectation, score in zip(old["assessment"]["expectations"], legacy_scores):
         del expectation["rating"]
         expectation["score"] = score
-    old.update(recommendation="SKIP", model_recommendation="SKIP", overridden=False,
+    old.update(recommendation="EXPLORE", model_recommendation="EXPLORE", overridden=False,
                priority_reasons=["Job Match 5.8/10 → Low priority"])
     s = Store(tmp_path / "j.sqlite")
     j = Job("greenhouse", "Acme", "1", "PM", "https://x", "Canada")
     s.upsert(j, True, "ok")
-    s.save_eval(j.key, "SKIP", old)
+    s.save_eval(j.key, "EXPLORE", old)
     s.record_decision(j.key, "APPLY", "keen")
-    assert s.recompute_outcomes() == [(j.key, "SKIP", "EXPLORE")]
+    assert s.recompute_outcomes() == [(j.key, "EXPLORE", "APPLY")]
     row = s.get(j.key)
-    assert row["recommendation"] == "EXPLORE" and json.loads(row["evaluation"])["lifted_from_skip"]
-    assert json.loads(row["evaluation"])["job_match_if_confirmed"] == 6.9
+    assert row["recommendation"] == "APPLY" and not json.loads(row["evaluation"])["lifted_from_skip"]
+    assert json.loads(row["evaluation"])["job_match_if_confirmed"] == 8.6
     assert row["my_decision"] == "APPLY" and row["status"] == "pursuing"  # your call is untouched
     assert s.recompute_outcomes() == []  # running again changes nothing
 

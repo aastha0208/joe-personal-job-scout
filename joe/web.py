@@ -304,6 +304,18 @@ def create_app(profile_path: str = str(PRIVATE / "profile.yaml"), llm: LLM | Non
         return redirect(url_for("job", key=key, error=message, error_at=location,
                                 _anchor=f"error-{location}", **params))
 
+    @app.post("/job/<path:key>/details")
+    def save_job_details(key):
+        row = job_or_404(key)
+        if row["source"] != "manual":
+            abort(404)
+        title = request.form.get("title", "").strip()
+        company = request.form.get("company", "").strip()
+        if not title or not company or max(len(title), len(company)) > 200:
+            return job_error(key, "job-details", "Enter a title and company, each up to 200 characters.")
+        store.update_manual_names(key, title, company)
+        return redirect(url_for("job", key=key, notice="Saved the job title and company."))
+
     @app.get("/job/<path:key>")
     def job(key):
         row = job_or_404(key)

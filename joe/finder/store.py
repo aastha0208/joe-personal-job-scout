@@ -378,6 +378,10 @@ class Store:
         self.db.execute("UPDATE jobs SET prefilter_pass=0, prefilter_reason=? WHERE key=?", (f"duplicate of {of_key}", key))
         self.db.commit()
 
+    def update_manual_names(self, key: str, title: str, company: str) -> None:
+        self.db.execute("UPDATE jobs SET title=?, company=? WHERE key=? AND source='manual'", (title, company, key))
+        self.db.commit()
+
     def fill_names(self, key: str, company: str | None, title: str | None) -> None:
         """Replace 'Unknown company' / 'Untitled role' with what JOE read from the posting."""
         from .dedupe import UNKNOWN

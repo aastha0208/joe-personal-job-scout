@@ -152,10 +152,9 @@ def run_gates(facts: PostingFacts, profile: Profile) -> dict[str, GateResult]:
 def allowed_outcomes(gates: dict[str, GateResult]) -> list[str]:
     """Spec §6 allowed-outcome table."""
     hard = ("location", "office_days")
-    soft = ("compensation", "avoided_work")
-    if any(gates[g].status == "fail" for g in hard):
+    if any(gate.status == "fail" for gate in gates.values()):
         return ["SKIP"]
-    if any(gates[g].status == "fail" for g in soft) or any(gates[g].status == "unknown" for g in hard):
+    if any(gates[g].status == "unknown" for g in hard):
         return ["EXPLORE", "SKIP"]
     return ["APPLY", "EXPLORE", "SKIP"]
 
@@ -175,9 +174,7 @@ def nearest_allowed(choice: str, allowed: list[str]) -> str:
 # Computed in code so the same scores always give the same verdict.
 TIERS = [(8.0, "Top priority"), (7.5, "Apply"), (6.5, "Selective stretch"), (5.5, "Low priority"), (0.0, "Do not prioritize")]
 TIER_ORDER = [t for _, t in TIERS]
-TIER_TO_OUTCOME = {"Top priority": "APPLY", "Apply": "APPLY", "Selective stretch": "EXPLORE",
-                   "Low priority": "SKIP", "Do not prioritize": "SKIP"}
-ATTAINABILITY_FLOOR = 4  # at or below this, a strong-fit role is a stretch, not an Apply
+PURSUE_THRESHOLD = 7.5
 
 
 def job_match(scores: list[int]) -> tuple[int, float]:
@@ -186,7 +183,7 @@ def job_match(scores: list[int]) -> tuple[int, float]:
     return total, round(total / len(scores), 1) if scores else 0.0
 
 
-def priority_tier(match: float, central_dealbreakers: list[str], attainability: int) -> tuple[str, list[str]]:
+def priority_tier(match: float, central_dealbreakers: list[str]) -> tuple[str, list[str]]:
     """Tier from Job Match, then caps. Returns (tier, reasons for any cap)."""
     tier = next(t for threshold, t in TIERS if match >= threshold)
     reasons = [f"Job Match {match}/10 → {tier}"]
@@ -199,8 +196,6 @@ def priority_tier(match: float, central_dealbreakers: list[str], attainability: 
 
     if central_dealbreakers:
         cap("Low priority", "central dealbreaker (" + "; ".join(central_dealbreakers[:2]) + ")")
-    if attainability <= ATTAINABILITY_FLOOR:
-        cap("Selective stretch", f"attainability {attainability}/10")
     return tier, reasons
 
 
@@ -224,22 +219,29 @@ def best_case_match(scores: list[int], unknown: list[bool], confirmed: int = UNK
     return job_match([confirmed if u else s for s, u in zip(scores, unknown)])[1]
 
 
-def lift_unknown_skip(implied: str, scores: list[int], unknown: list[bool], central_dealbreakers: list[str],
-                      attainability: int, confirmed: int = UNKNOWN_IF_CONFIRMED) -> tuple[str, str | None]:
-    """Skip on the evidence, but Explore or better if the unknowns check out -> Explore. Returns (outcome, reason)."""
-    if implied != "SKIP" or not any(unknown):
-        return implied, None
+def outcome_details(scores: list[int], unknown: list[bool], central: list[str],
+                    allowed: list[str], confirmed: int = UNKNOWN_IF_CONFIRMED) -> dict:
+    total, match = job_match(scores)
+    tier, reasons = priority_tier(match, central)
     best = best_case_match(scores, unknown, confirmed)
-    best_tier, _ = priority_tier(best, central_dealbreakers, attainability)
-    if TIER_TO_OUTCOME[best_tier] == "SKIP":
-        return implied, None
-    return "EXPLORE", (f"{sum(unknown)} of {len(scores)} expectations unknown: Job Match up to {best}/10 if they "
-                       f"check out → Explore, not Skip")
+    implied = "SKIP"
+    lifted = False
+    if not central:
+        if match >= PURSUE_THRESHOLD:
+            implied = "APPLY"
+        elif any(unknown) and best >= PURSUE_THRESHOLD:
+            implied = "EXPLORE"
+            lifted = True
+            reasons.append(f"{sum(unknown)} of {len(scores)} expectations unknown: Job Match up to {best}/10 if confirmed")
+    final = nearest_allowed(implied, allowed)
+    return {"total": total, "job_match": match, "priority": tier, "priority_reasons": reasons,
+            "model_recommendation": implied, "recommendation": final, "overridden": final != implied,
+            "unknown_expectations": sum(unknown), "job_match_if_confirmed": best, "lifted_from_skip": lifted}
 
 
 def recompute_outcome(ev: dict) -> dict:
     """Re-apply the current outcome rules to a saved evaluation, from its saved scores. No model call.
-    The tier is recomputed from Job Match and the caps, then D026, then the hard-constraint gates."""
+    D086 applies the current verdict rules while retaining the saved rating scale."""
     a = ev["assessment"]
     expectations = a["expectations"]
     has_ratings = bool(expectations) and "rating" in expectations[0]
@@ -252,15 +254,13 @@ def recompute_outcome(ev: dict) -> dict:
         unknown = [is_unknown(e.get("evidence", "")) for e in expectations]
         confirmed = LEGACY_UNKNOWN_IF_CONFIRMED
     central = [d["flag"] for d in a.get("dealbreakers", []) if d.get("central")]
-    total, match = job_match(scores)
-    tier, reasons = priority_tier(match, central, a["attainability"])
-    implied, lifted = lift_unknown_skip(TIER_TO_OUTCOME[tier], scores, unknown, central, a["attainability"], confirmed)
-    final = nearest_allowed(implied, ev["allowed_outcomes"])
-    return {**ev, "total": total / 10 if has_ratings else total, "job_match": match, "priority": tier,
-            "priority_reasons": reasons + ([lifted] if lifted else []),
-            "model_recommendation": implied, "recommendation": final, "overridden": final != implied,
-            "unknown_expectations": sum(unknown), "job_match_if_confirmed": best_case_match(scores, unknown, confirmed),
-            "lifted_from_skip": bool(lifted)}
+    allowed = ev["allowed_outcomes"]
+    if "APPLY" not in allowed and any(g.get("status") == "fail" for g in ev.get("gates", {}).values()):
+        allowed = ["SKIP"]
+    details = outcome_details(scores, unknown, central, allowed, confirmed)
+    if has_ratings:
+        details["total"] /= 10
+    return {**ev, **details, "allowed_outcomes": allowed}
 
 
 def apply_expectation_overrides(ev: dict, ratings: dict[str, float | None], evidence: dict[str, str]) -> dict:

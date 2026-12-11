@@ -343,7 +343,7 @@ def test_job_page_leads_with_short_verdict(tmp_path):
     assert "status:" not in page
 
 
-EXPLORE_ASSESS = make_assess(scores=(1,) * 5 + (0.5,) * 6, questions={
+EXPLORE_ASSESS = make_assess(scores=(1,) * 5 + (None,) + (0.5,) * 5, questions={
     "candidate_side": ["Have you owned pricing inputs for an AI product?", "Would you relocate to Toronto?"],
     "role_side": ["Is the team hiring a separate ML evaluation lead?"]})
 
@@ -384,6 +384,21 @@ def test_answering_joes_questions(tmp_path):
     page = c.get(f"/job/{key}").get_data(as_text=True)  # D034: an answered question isn't asked again
     assert ">Have you owned pricing inputs for an AI product?</div>" not in page
     assert ">Would you relocate to Toronto?</div>" in page  # the unanswered one stays
+
+
+def test_edit_manual_job_names_without_reevaluation(tmp_path):
+    c, llm = make_app(tmp_path)
+    url = c.post("/add", data={"posting": POSTING}).location
+    calls = len(llm.calls)
+    page = c.get(url).get_data(as_text=True)
+    assert "Edit title and company" in page and ">Pursue</span>" in page
+    result = c.post(f"{url}/details", data={"title": "AI Product Manager", "company": "Example Labs"},
+                    follow_redirects=True)
+    page = result.get_data(as_text=True)
+    assert "<h1>AI Product Manager</h1>" in page and "Example Labs" in page and ">Pursue</span>" in page
+    inbox = c.get("/").get_data(as_text=True)
+    assert "AI Product Manager" in inbox and "Example Labs" in inbox
+    assert len(llm.calls) == calls
 
 
 def test_rating_correction_recalculates_and_survives_reevaluation(tmp_path):
@@ -505,10 +520,10 @@ def test_page_explains_lift_from_skip(tmp_path):
     from tests.test_pipeline import MIXED_RATINGS, _mixed
     c, _ = make_app(tmp_path, assess=_mixed(MIXED_RATINGS, {2, 6, 7, 9}))
     page = c.post("/add", data={"posting": POSTING}, follow_redirects=True).get_data(as_text=True)
-    assert ">Explore</span>" in page and "On what's known so far this would be a Skip (Job Match 5.0/10)" in page
+    assert ">Explore</span>" in page and "On what's known so far this would be a Skip (Job Match 5.9/10)" in page
     assert all(label in page for label in ("Fully meets", "Partly meets", "Falls short", ">Unknown</b>"))
-    assert "<b>5.5</b>/11" in page
-    assert "4 of the 11 things you care about are unknown" in page and "up to 6.8/10" in page
+    assert "<b>6.5</b>/11" in page
+    assert "4 of the 11 things you care about are unknown" in page and "up to 7.7/10" in page
 
 
 def _app_with_finder(tmp_path):
@@ -898,7 +913,7 @@ def test_questions_asked_once():
 def test_prompt_asks_once_and_no_judgement_calls():
     from joe import prompts
     text = prompts.assess_system()
-    assert prompts.PROMPT_VERSION == "v2.4" and "asked once" in text and "Never ask the candidate to judge fit" in text
+    assert prompts.PROMPT_VERSION == "v2.5" and "asked once" in text and "Never ask the candidate to judge fit" in text
 
 
 def test_review_shows_now_and_proposed_side_by_side(tmp_path):

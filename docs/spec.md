@@ -67,8 +67,8 @@ A profile can set a separate maximum for hybrid roles explicitly located in the 
 
 | Result | Allowed outcomes |
 |---|---|
-| Location or office days **fail** | Skip only |
-| Pay or avoided work **fail**, or location or office days **unknown** | Explore or Skip (no Pursue) |
+| Any check **fails** | Skip only |
+| Location or office days **unknown** | Explore or Skip (no Pursue) |
 | Otherwise (pay unknown doesn't limit) | Pursue, Explore or Skip |
 
 If the scoring (§7) implies an outcome the checks don't allow, it steps toward caution (Pursue → Explore → Skip) and the job page says so ("your hard constraints only allow …").
@@ -94,15 +94,13 @@ The scoring pass reads the full posting as evidence for all 11 expectations, alo
    |---|---|---|
    | 8.0+ | Top priority | Pursue |
    | 7.5–7.9 | Apply | Pursue |
-   | 6.5–7.4 | Selective stretch | Explore |
+   | 6.5–7.4 | Selective stretch | Skip unless the best case reaches 7.5 |
    | 5.5–6.4 | Low priority | Skip |
    | below 5.5 | Do not prioritize | Skip |
 
-3. **Caps:** a **central dealbreaker** caps the tier at Low priority (Skip). **Attainability ≤ 4** caps it at Selective stretch (Explore).
-4. **No Skip on unknowns alone** `[D026]`: code also computes a **best case**, with every Unknown expectation at **1** instead of the provisional 0.5 and the same caps applied. If the evidence says Skip but the best case reaches Selective stretch or better, the outcome becomes **Explore**, and the page explains: "On what's known so far this would be a Skip (Job Match 4.9/10), but N of the 11 things you care about are unknown. If they check out it goes up to X/10…".
-5. **Hard checks** (§6) then limit the outcome.
-
-A job stays Skip when the known facts say so: a failed location or office-days check, a central dealbreaker, or a best case that is still below 6.5.
+3. **Central dealbreakers** cap the tier at Low priority and yield Skip. Attainability is advisory.
+4. **Explore for decision-relevant unknowns.** Below 7.5, recalculate the best case with each Unknown rating at 1 (legacy scores at 8/10). If it reaches 7.5 and there is no central dealbreaker, Explore. Otherwise Skip.
+5. **Hard checks** then limit the outcome. A failed check yields Skip. Unknown location or office days hold a qualifying Pursue at Explore. Missing pay alone does not block Pursue. `[D086]`
 
 Under **Show full assessment**, the owner can override any expectation rating or restore JOE's latest rating. An overridden row shows both ratings, and the assessment shows both totals. Job Match uses the owner's rating. Saving recalculates Job Match and the recommendation without a model call. Overrides persist when the same posting is re-evaluated. The owner can also override the evidence or limitation note independently of the rating. Clearing the note restores JOE's latest evidence. `[D047]` `[D048]`
 
@@ -146,7 +144,7 @@ The save confirmation links directly to the local `answers.yaml` file for profil
 
 ### 9.2 Add a job `[D021]`
 
-One box for the full job description and one **Evaluate** button. Company and title are read from the text (then corrected from JOE's facts). A posting already in the list opens the existing job instead of adding a copy `[D033]`.
+One box for the full job description and one **Evaluate** button. Company and title are read from the text (then corrected from JOE's facts). A manually added job offers **Edit title and company** on its page. Saving updates the inbox and job page without clearing the assessment or calling the model. `[D087]` A posting already in the list opens the existing job instead of adding a copy `[D033]`.
 
 ## 10. The job page
 
@@ -214,7 +212,7 @@ API keys live in the Windows Credential Manager, never in files. The web app bin
 - **AC4:** Every cited fact ID exists in the profile or the saved answers.
 - **AC5:** No output claims anything on the do-not-claim list.
 - **AC6:** Every Explore has at least one question.
-- **AC7:** A Skip with unknown expectations is lifted to Explore whenever its best case reaches 6.5 and no hard check failed and no central dealbreaker applies `[D026]`.
+- **AC7:** A Skip with unknown expectations is lifted to Explore whenever its best case reaches 7.5 and no hard check failed and no central dealbreaker applies `[D026]`.
 - **AC8:** No question about the candidate rewords one she has already answered; at most 5 per side `[D034]`.
 AC1–AC6 are automatic checks on every eval trace (`evals/checks.py`); AC7–AC8 are covered by unit tests.
 
@@ -227,7 +225,7 @@ AC1–AC6 are automatic checks on every eval trace (`evals/checks.py`); AC7–AC
 
 - **Hard checks:** location `pass` ("Remote (US or Canada)"); office days `pass` (remote); pay `pass` (240K ≥ 200K); avoided work `pass`. All outcomes allowed.
 - **Requirements:** LLM evaluation → MET (F07). 6+ years PM → UNKNOWN if her PM years are unclear from the profile; JOE decides how to count them and explains it, rather than asking her to judge `[D034]`.
-- **Scoring:** say Job Match 7.6 (Apply tier), attainability 6, no central dealbreaker → **Pursue**. With attainability 4 it would be capped at **Explore**.
+- **Scoring:** say Job Match 7.6 (Apply tier), attainability 6, no central dealbreaker → **Pursue**. Attainability 4 is advisory and the case still qualifies for **Pursue**.
 
 ## 16. Non-goals
 
@@ -242,7 +240,7 @@ AC1–AC6 are automatic checks on every eval trace (`evals/checks.py`); AC7–AC
 Moving work from the model to code where code is as good or better: cheaper, more predictable, easier to audit. The model keeps what needs judgement or writing: scoring against the rubric, writing questions, tailoring.
 
 ### 17.1 Skip without scoring when a hard check fails `[D037, proposed]`
-If **location or office days fail** (§6), the outcome is Skip whatever the scores would say, so the scoring call (§7) is not made. The job page shows Skip with the check's reason as **Why** ("Canada, but only ON; you're in NS") and offers **Score anyway** (one paid call) for the curious. Pay or avoided-work failures still get scored, because they allow Explore. Effect: no scoring cost for any job that fails these checks. The finder's filter (D036) already keeps most such jobs out of the inbox, so the saving is mainly on pasted jobs and on postings whose details only show up on reading. The eval set reports these as rule decisions.
+If **location or office days fail** (§6), the outcome is Skip whatever the scores would say, so the scoring call (§7) is not made. The job page shows Skip with the check's reason as **Why** ("Canada, but only ON; you're in NS") and offers **Score anyway** (one paid call) for the curious. This proposal currently covers location and office days. Under D086 pay and avoided-work failures also yield Skip. Effect: no scoring cost for any job that fails these checks. The finder's filter (D036) already keeps most such jobs out of the inbox, so the saving is mainly on pasted jobs and on postings whose details only show up on reading. The eval set reports these as rule decisions.
 
 ### 17.2 Take location, remote and pay from the job board first `[D038, proposed]`
 For jobs the finder found, code fills the hard-check facts from the board's own fields before the model reads the posting:

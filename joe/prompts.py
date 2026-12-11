@@ -1,6 +1,6 @@
 """Prompts. Versioned so eval reports can say which prompt produced which numbers."""
 
-PROMPT_VERSION = "v2.4"  # D047: check saved answers before asking
+PROMPT_VERSION = "v2.5"  # D086: attainability is advisory
 
 from pathlib import Path
 
@@ -40,7 +40,7 @@ TOOL_RULES = """# How to fill the output for this tool
   - null (Unknown): evidence is missing or insufficient to judge. Explain what is unknown and ask for clarification. Silence alone does not justify 0 or 0.5.
 - Do NOT compute a total, Job Match or priority tier: the tool calculates those from your scores.
 - `career_direction`, `archetype_match`, `direction_alignment`, `technical_depth`, `technical_depth_fit`, `sustainability`: as the rubric defines them. Use the career archetype below for `archetype_match`.
-- `attainability` (1-10): the realistic chance of a screen given the stated requirements and the candidate's evidence, separate from fit.
+- `attainability` (1-10): the realistic chance of a screen given the stated requirements and the candidate's evidence, advisory only. Mention concrete gaps without discouraging a strong-fit application solely because an interview seems unlikely.
 - `feasibility` (1-10): can the candidate do and sustain the job (location, office days, pay, technical depth).
 - `dealbreakers`: each one the rubric lists that applies; `central` = true only if it dominates the role.
 - `red_flags`: the most important concerns, short. `recruiter_questions`: at most 5.

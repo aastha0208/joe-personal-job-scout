@@ -86,6 +86,8 @@ Every product decision gets an ID. A decision is not "done" when it is logged he
 | D083 | **Export Word for final manual review.** Stop generating PDFs in the app and remove PDF preview and download controls. Apply points to the Word draft. Existing PDFs remain on disk | Locked | §10 |
 | D084 | **Keep document controls in Approved.** Step 6 is where the owner downloads and reviews the Word document. Step 7 opens the posting and tracks application status | Locked | §11 |
 | D085 | **Offer cover-letter drafting as an optional step.** Keep the uploaded base text and the job-specific draft in the private job record. One model call tailors a draft using the posting and confirmed experience. A saved letter downloads as a separate Word document for final review. Apply works without a letter | Locked | §10 |
+| D086 | **Recommend Pursue on fit.** Attainability is advisory. A Job Match of 7.5 or higher qualifies for Pursue. Below 7.5, Explore requires a best case of at least 7.5. Unknown location or office days can hold a Pursue at Explore. A failed constraint or a central dealbreaker yields Skip. Missing pay alone does not block Pursue. Supersedes the verdict rules in D005, D019, and D026 | Locked | §6, §7 |
+| D087 | **Correct the title and company of pasted jobs.** Keep automatic extraction and let the owner edit both fields on a manually added job. Saving retains the posting, evaluation, and other work without a model call | Locked | §9.2 |
 
 > D006 and D009 were added while this repository was being built, to make the evals checkable. The others come from the original spec work.
 

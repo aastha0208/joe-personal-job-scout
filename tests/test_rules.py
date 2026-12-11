@@ -55,10 +55,10 @@ def test_unstated_arrangement_is_unknown():
     assert "APPLY" not in allowed
 
 
-def test_comp_below_floor_caps_but_doesnt_skip():
+def test_comp_below_floor_yields_skip():
     s, allowed = gates(arr="remote", loc="Canada", cmax=150000, cur="CAD")
     assert s["compensation"] == "fail"
-    assert allowed == ["EXPLORE", "SKIP"]
+    assert allowed == ["SKIP"]
 
 
 def test_usd_band_is_converted():
@@ -76,7 +76,7 @@ def test_avoided_work_only_counts_must_haves():
     s, _ = gates(arr="remote", loc="Canada", reqs=[("PhD in computer science", False)])
     assert s["avoided_work"] == "pass"
     s, allowed = gates(arr="remote", loc="Canada", reqs=[("PhD in computer science", True)])
-    assert s["avoided_work"] == "fail" and allowed == ["EXPLORE", "SKIP"]
+    assert s["avoided_work"] == "fail" and allowed == ["SKIP"]
 
 
 def test_nearest_allowed_steps_toward_caution():

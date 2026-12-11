@@ -9,8 +9,7 @@ import yaml
 from . import prompts
 from .llm import LLM
 from .models import EXPECTATIONS, Assessment, Evaluation, ExpectationScore, PostingFacts, Profile, Questions, Scores
-from .rules import (TIER_TO_OUTCOME, allowed_outcomes, best_case_match, expectation_points, job_match, lift_unknown_skip,
-                    nearest_allowed, priority_tier, run_gates)
+from .rules import allowed_outcomes, expectation_points, outcome_details, run_gates
 
 NOT_EVIDENCED = "Not evidenced; not a positive signal."
 
@@ -98,35 +97,20 @@ def evaluate(posting: str, profile: Profile, llm: LLM, use_gates: bool = True, c
     a.expectations = normalise_expectations(a.expectations)
 
     scores = [expectation_points(e.rating) for e in a.expectations]
-    total, match = job_match(scores)
     central = [d.flag for d in a.dealbreakers if d.central]
-    tier, reasons = priority_tier(match, central, a.attainability)
-    implied = TIER_TO_OUTCOME[tier]
-    # D026: a Skip that rests on unknowns becomes Explore when the best case would be Explore or better.
     unknown = [e.rating is None for e in a.expectations]
-    implied, lifted = lift_unknown_skip(implied, scores, unknown, central, a.attainability)
-    if lifted:
-        reasons = reasons + [lifted]
-    final = nearest_allowed(implied, allowed)
+    details = outcome_details(scores, unknown, central, allowed)
+    details["total"] /= 10
     must = [r for r in a.requirements if r.must_have]
     coverage = f"{sum(r.status == 'MET' for r in must)}/{len(must)}"
 
     return Evaluation(
-        recommendation=final,
-        model_recommendation=implied,
+        **details,
         allowed_outcomes=allowed,
-        overridden=final != implied,
-        total=total / 10,
-        job_match=match,
-        priority=tier,
-        priority_reasons=reasons,
-        unknown_expectations=sum(unknown),
-        job_match_if_confirmed=best_case_match(scores, unknown),
-        lifted_from_skip=bool(lifted),
         assessment=a,
         gates=gates,
         facts=facts,
-        scores=Scores(career_fit=round(match), attainability=a.attainability, feasibility=a.feasibility),
+        scores=Scores(career_fit=round(details["job_match"]), attainability=a.attainability, feasibility=a.feasibility),
         requirements=a.requirements,
         coverage=coverage,
         rationale=a.rationale,
